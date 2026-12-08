@@ -52,6 +52,7 @@ export interface ClientSubscription {
   amountPaid?: number; // Paid amount in the current billing cycle
   paymentMethod?: PaymentMethod;
   lastPaidAt?: string; // YYYY-MM-DD
+  lastNotifiedAt?: string; // YYYY-MM-DD — Última fecha en que se envió aviso por WhatsApp
   isFromFreeProfile?: boolean;
   freeProfileId?: string;
   freeProfileSnapshot?: {
@@ -91,6 +92,9 @@ export interface SupplierAccount {
   periodValue?: number;
   periodUnit?: "days" | "months" | "years";
   lastRenewedAt?: string;
+  maxProfiles?: number;
+  passwordRotatedAt?: string;
+  rotatedOutSubIds?: string[];
 }
 
 export interface Supplier {

@@ -30,17 +30,29 @@ import {
   Phone,
   FileText,
   User,
+  Users,
+  KeyRound,
+  ShieldAlert,
+  AlertTriangle,
 } from "lucide-react";
 import { Supplier, SupplierAccount } from "../../types";
 import { SupplierModal } from "./SupplierModal";
 import { RenewSupplierAccountModal } from "./RenewSupplierAccountModal";
+import { AccountOccupancyModal } from "./AccountOccupancyModal";
+import { PasswordRotationModal } from "./PasswordRotationModal";
 import { useTranslation } from "../../utils/translations";
+import { getAccountOccupancyReport } from "../../utils/supplierOccupancyHelpers";
 
 export const SupplierList: React.FC = () => {
-  const { suppliers, saveSupplier, deleteSupplier } = useDataStore();
-  const { t } = useTranslation();
+  const { suppliers, clients, freeProfiles, saveSupplier, deleteSupplier } =
+    useDataStore();
+  const { t, resolvedLanguage } = useTranslation();
+  const isEn = resolvedLanguage === "en";
 
   const [search, setSearch] = useState("");
+  const [auditFilter, setAuditFilter] = useState<
+    "all" | "needs_rotation" | "oversold"
+  >("all");
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(
     null,
   );
@@ -78,7 +90,35 @@ export const SupplierList: React.FC = () => {
     account: SupplierAccount;
   } | null>(null);
 
+  // Account Occupancy & Password Rotation Modals state
+  const [occupancyTarget, setOccupancyTarget] = useState<{
+    supplier: Supplier;
+    account: SupplierAccount;
+  } | null>(null);
+
+  const [rotationTarget, setRotationTarget] = useState<{
+    supplier: Supplier;
+    account: SupplierAccount;
+  } | null>(null);
+
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Auditoría global rápida de cuentas
+  const occupancyByAccId = new Map(
+    suppliers.flatMap((sup) =>
+      (sup.accounts || []).map((acc) => [
+        acc.id,
+        getAccountOccupancyReport(acc, sup, clients, freeProfiles),
+      ]),
+    ),
+  );
+
+  let needsRotationTotal = 0;
+  let oversoldTotal = 0;
+  occupancyByAccId.forEach((rep) => {
+    if (rep.needsPasswordRotation) needsRotationTotal++;
+    if (rep.isOversold) oversoldTotal++;
+  });
 
   // Umbral mínimo de cuentas para mostrar el botón de colapsar.
   // Si un proveedor tiene 3 o menos cuentas ("pocas cuentas"), caben en una sola fila y no es necesario colapsarlas.
@@ -232,6 +272,68 @@ export const SupplierList: React.FC = () => {
         </div>
       </div>
 
+      {(needsRotationTotal > 0 || oversoldTotal > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAuditFilter("all")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+              auditFilter === "all"
+                ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950 border-transparent"
+                : "bg-white dark:bg-[#141418] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#25252D] hover:border-slate-300"
+            }`}
+          >
+            {isEn ? "All Accounts" : "Todas las cuentas"}
+          </button>
+
+          {needsRotationTotal > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setAuditFilter((prev) =>
+                  prev === "needs_rotation" ? "all" : "needs_rotation",
+                )
+              }
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                auditFilter === "needs_rotation"
+                  ? "bg-amber-500 text-slate-950 border-amber-500 shadow-sm"
+                  : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isEn
+                  ? `Password rotation needed (${needsRotationTotal})`
+                  : `Requieren cambio de clave (${needsRotationTotal})`}
+              </span>
+            </button>
+          )}
+
+          {oversoldTotal > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setAuditFilter((prev) =>
+                  prev === "oversold" ? "all" : "oversold",
+                )
+              }
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                auditFilter === "oversold"
+                  ? "bg-rose-600 text-white border-rose-600 shadow-sm"
+                  : "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30 hover:bg-rose-500/20"
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isEn
+                  ? `Oversold (${oversoldTotal})`
+                  : `Sobrevendidas (${oversoldTotal})`}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Inline New / Edit Supplier Form */}
       {isSupplierFormOpen && (
         <form
@@ -353,6 +455,13 @@ export const SupplierList: React.FC = () => {
       <div className="space-y-6">
         {suppliers.map((supplier) => {
           const filteredAccounts = supplier.accounts.filter((acc) => {
+            const report = occupancyByAccId.get(acc.id);
+            if (auditFilter === "needs_rotation" && !report?.needsPasswordRotation) {
+              return false;
+            }
+            if (auditFilter === "oversold" && !report?.isOversold) {
+              return false;
+            }
             if (!search) return true;
             const q = search.toLowerCase();
             return (
@@ -363,8 +472,16 @@ export const SupplierList: React.FC = () => {
             );
           });
 
+          if (auditFilter !== "all" && filteredAccounts.length === 0) {
+            return null;
+          }
+
           const isCollapsible = (supplier.accounts || []).length >= MIN_ACCOUNTS_TO_COLLAPSE;
-          const isCollapsed = isCollapsible && !search.trim() && !!collapsedSupplierIds[supplier.id];
+          const isCollapsed =
+            isCollapsible &&
+            !search.trim() &&
+            auditFilter === "all" &&
+            !!collapsedSupplierIds[supplier.id];
 
           // Plataformas únicas para el preview resumido cuando está colapsado
           const platformCounts = (supplier.accounts || []).reduce<Record<string, number>>((acc, a) => {
@@ -516,11 +633,18 @@ export const SupplierList: React.FC = () => {
                     const platConfig = getPlatformConfig(acc.serviceName);
                     const badgeProps = getPlatformBadgeProps(platConfig);
                     const isPassVisible = !!showPasswords[acc.id];
+                    const report = occupancyByAccId.get(acc.id);
 
                     return (
                       <div
                         key={acc.id}
-                        className="p-4 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50/50 dark:bg-[#1A1A1E] space-y-3 relative group overflow-hidden"
+                        className={`p-4 rounded-xl border bg-slate-50/50 dark:bg-[#1A1A1E] space-y-3 relative group overflow-hidden ${
+                          report?.isOversold
+                            ? "border-rose-400/70 dark:border-rose-500/40"
+                            : report?.needsPasswordRotation
+                              ? "border-amber-400/70 dark:border-amber-500/40"
+                              : "border-slate-200 dark:border-[#2D2D33]"
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
@@ -559,6 +683,88 @@ export const SupplierList: React.FC = () => {
                             </button>
                           </div>
                         </div>
+
+                        {/* Occupancy Map Strip (Clickable to view clients & reassign) */}
+                        {report && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOccupancyTarget({ supplier, account: acc })
+                            }
+                            className={`w-full text-left p-2 rounded-lg border transition-all cursor-pointer space-y-1.5 ${
+                              report.isOversold
+                                ? "bg-rose-500/10 hover:bg-rose-500/15 border-rose-500/30"
+                                : "bg-white dark:bg-[#121216] hover:border-indigo-400/50 border-slate-200/80 dark:border-[#2A2A32]"
+                            }`}
+                            title={
+                              isEn
+                                ? "View profile map & reassign clients"
+                                : "Ver mapa de perfiles y reasignar clientes"
+                            }
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                                <Users className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                <span>
+                                  {report.occupiedCount} / {report.capacity}{" "}
+                                  {isEn ? "profiles" : "perfiles"}
+                                </span>
+                              </span>
+
+                              {report.isOversold ? (
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white">
+                                  {isEn ? "Oversold" : "Sobrevendida"}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                  {report.availableSlots > 0
+                                    ? isEn
+                                      ? `${report.availableSlots} free`
+                                      : `${report.availableSlots} libres`
+                                    : isEn
+                                      ? "Full"
+                                      : "Llena"}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#25252D] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  report.isOversold
+                                    ? "bg-rose-500"
+                                    : report.occupiedCount >= report.capacity
+                                      ? "bg-amber-500"
+                                      : "bg-emerald-500"
+                                }`}
+                                style={{ width: `${report.occupancyPct}%` }}
+                              />
+                            </div>
+                          </button>
+                        )}
+
+                        {/* Password Rotation Audit Alert */}
+                        {report?.needsPasswordRotation && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRotationTarget({ supplier, account: acc })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-800 dark:text-amber-300 text-[11px] font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {isEn
+                                  ? `Needs key rotation (${report.unrotatedChurned.length})`
+                                  : `Requiere cambio de clave (${report.unrotatedChurned.length})`}
+                              </span>
+                            </span>
+                            <span className="underline shrink-0 text-[10px]">
+                              {isEn ? "Rotate" : "Rotar"}
+                            </span>
+                          </button>
+                        )}
 
                         {/* Email */}
                         <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#0F0F12] px-2.5 py-1 rounded-lg border border-slate-200/80 dark:border-[#2D2D33]">
@@ -670,16 +876,31 @@ export const SupplierList: React.FC = () => {
                           )}
                         </div>
 
-                        {/* Renew Account Button */}
-                        <button
-                          type="button"
-                          onClick={() => setAccountToRenew({ supplier, account: acc })}
-                          className="w-full mt-2.5 py-1.5 px-3 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-emerald-500/20"
-                          title={t("suppliers.renewAccount")}
-                        >
-                          <RotateCw className="w-3.5 h-3.5" />
-                          <span>{t("suppliers.renewAccount")}</span>
-                        </button>
+                        {/* Actions: Renew + Rotate Password */}
+                        <div className="flex items-center gap-2 mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setAccountToRenew({ supplier, account: acc })}
+                            className="flex-1 py-1.5 px-3 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-emerald-500/20"
+                            title={t("suppliers.renewAccount")}
+                          >
+                            <RotateCw className="w-3.5 h-3.5" />
+                            <span>{t("suppliers.renewAccount")}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setRotationTarget({ supplier, account: acc })}
+                            className="py-1.5 px-2.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer border border-amber-500/25 shrink-0"
+                            title={
+                              isEn
+                                ? "Rotate password & notify clients"
+                                : "Rotar clave y avisar clientes"
+                            }
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -697,6 +918,27 @@ export const SupplierList: React.FC = () => {
           onClose={() => setAccountToRenew(null)}
           supplier={accountToRenew.supplier}
           account={accountToRenew.account}
+        />
+      )}
+
+      {/* Account Occupancy & Reassign Modal */}
+      {occupancyTarget && (
+        <AccountOccupancyModal
+          isOpen={!!occupancyTarget}
+          onClose={() => setOccupancyTarget(null)}
+          supplier={occupancyTarget.supplier}
+          account={occupancyTarget.account}
+          onOpenPasswordRotation={() => setRotationTarget(occupancyTarget)}
+        />
+      )}
+
+      {/* Password Rotation & Client Notification Modal */}
+      {rotationTarget && (
+        <PasswordRotationModal
+          isOpen={!!rotationTarget}
+          onClose={() => setRotationTarget(null)}
+          supplier={rotationTarget.supplier}
+          account={rotationTarget.account}
         />
       )}
 

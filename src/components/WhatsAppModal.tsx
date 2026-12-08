@@ -24,6 +24,7 @@ interface WhatsAppModalProps {
   price?: number;
   isRenewal?: boolean;
   renewedSubs?: ClientSubscription[];
+  onSent?: () => void;
 }
 
 export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
@@ -40,6 +41,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   price,
   isRenewal = false,
   renewedSubs,
+  onSent,
 }) => {
   useBodyScrollLock(isOpen);
   const { t, resolvedLanguage } = useTranslation();
@@ -108,19 +110,16 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
   if (!isOpen) return null;
 
+  const cleanPhone = phone ? phone.replace(/[^0-9]/g, "") : "";
+  const waUrl = cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`
+    : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+
   const handleCopy = () => {
     navigator.clipboard.writeText(messageText);
     setCopied(true);
+    onSent?.();
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleOpenWhatsApp = () => {
-    const encoded = encodeURIComponent(messageText);
-    const cleanPhone = phone ? phone.replace(/[^0-9]/g, "") : "";
-    const url = cleanPhone
-      ? `https://wa.me/${cleanPhone}?text=${encoded}`
-      : `https://wa.me/?text=${encoded}`;
-    window.open(url, "_blank");
   };
 
   const templateOptions: { id: TemplateType; label: string }[] = [
@@ -228,13 +227,16 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
             )}
           </button>
 
-          <button
-            onClick={handleOpenWhatsApp}
+          <a
+            href={waUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onSent?.()}
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-2 shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
           >
             <ExternalLink className="w-4 h-4" />
             <span>{t("whatsapp.open")}</span>
-          </button>
+          </a>
         </div>
       </div>
     </div>,

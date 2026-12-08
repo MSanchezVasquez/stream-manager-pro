@@ -24,6 +24,7 @@ import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
 import { PAYMENT_METHODS, getTodayISODate } from "../../utils/financeHelpers";
+import { getDefaultPlatformCapacity } from "../../utils/supplierOccupancyHelpers";
 
 interface SupplierModalProps {
   isOpen: boolean;
@@ -50,6 +51,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   const [webmailUrl, setWebmailUrl] = useState("");
   const [notes, setNotes] = useState("");
   const [costStr, setCostStr] = useState("");
+  const [maxProfilesStr, setMaxProfilesStr] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("yape");
   const [registerExpense, setRegisterExpense] = useState(true);
 
@@ -65,6 +67,11 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       setCostStr(
         accountToEdit.cost !== undefined ? String(accountToEdit.cost) : "",
       );
+      setMaxProfilesStr(
+        accountToEdit.maxProfiles !== undefined
+          ? String(accountToEdit.maxProfiles)
+          : "",
+      );
       setPaymentMethod("yape");
       setRegisterExpense(false);
     } else {
@@ -76,6 +83,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       setWebmailUrl("");
       setNotes("");
       setCostStr("");
+      setMaxProfilesStr("");
       setPaymentMethod("yape");
       setRegisterExpense(true);
     }
@@ -96,7 +104,16 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
         ? Number(parsedCost.toFixed(2))
         : undefined;
 
+    const parsedMax = parseInt(maxProfilesStr, 10);
+    const validMaxProfiles =
+      !isNaN(parsedMax) && parsedMax >= 1 ? parsedMax : undefined;
+
+    const passwordChanged = Boolean(
+      accountToEdit && accountToEdit.password !== password,
+    );
+
     const newAcc: SupplierAccount = {
+      ...(accountToEdit ? accountToEdit : {}),
       id: accountToEdit ? accountToEdit.id : `sup-acc-${Date.now()}`,
       supplierId: supplier.id,
       supplierName: supplier.name,
@@ -107,13 +124,20 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       browser,
       webmailUrl,
       notes,
-      status: "active",
+      status: accountToEdit?.status || "active",
       ...(validCost !== undefined
         ? { cost: validCost }
         : accountToEdit?.cost !== undefined
           ? { cost: accountToEdit.cost }
           : {}),
+      ...(validMaxProfiles !== undefined ? { maxProfiles: validMaxProfiles } : {}),
+      ...(passwordChanged
+        ? { passwordRotatedAt: new Date().toISOString() }
+        : {}),
     };
+    if (validMaxProfiles === undefined) {
+      delete newAcc.maxProfiles;
+    }
 
     let updatedAccounts = [...supplier.accounts];
     if (accountToEdit) {
@@ -278,18 +302,35 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className=" text-xs font-semibold text-slate-700 dark:text-[#94949E] mb-1 flex items-center gap-1">
-              <Globe className="w-3.5 h-3.5 text-[#94949E]" />
-              {t("suppliers.webmailUrl")}
-            </label>
-            <input
-              type="text"
-              placeholder="https://webmail..."
-              value={webmailUrl}
-              onChange={(e) => setWebmailUrl(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className=" text-xs font-semibold text-slate-700 dark:text-[#94949E] mb-1 flex items-center gap-1">
+                <Globe className="w-3.5 h-3.5 text-[#94949E]" />
+                {t("suppliers.webmailUrl")}
+              </label>
+              <input
+                type="text"
+                placeholder="https://webmail..."
+                value={webmailUrl}
+                onChange={(e) => setWebmailUrl(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#94949E] mb-1">
+                {resolvedLanguage === "en" ? "Profile Capacity" : "Capacidad (perfiles)"}
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="50"
+                value={maxProfilesStr}
+                onChange={(e) => setMaxProfilesStr(e.target.value)}
+                placeholder={String(getDefaultPlatformCapacity(serviceName))}
+                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs font-cascadia font-bold"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

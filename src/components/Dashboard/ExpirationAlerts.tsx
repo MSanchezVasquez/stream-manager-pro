@@ -27,8 +27,13 @@ import {
   Coins,
   Layers,
   X,
+  CheckSquare,
+  Square,
+  Send,
+  CheckCheck,
 } from "lucide-react";
 import { WhatsAppModal } from "../WhatsAppModal";
+import { WhatsAppQueueModal, WhatsAppQueueItem } from "./WhatsAppQueueModal";
 import { RenewClientModal } from "../Clients/RenewClientModal";
 import { RenewSupplierAccountModal } from "../Suppliers/RenewSupplierAccountModal";
 import {
@@ -38,6 +43,7 @@ import {
   SupplierAccount,
 } from "../../types";
 import { useTranslation } from "../../utils/translations";
+import { getTodayISODate } from "../../utils/financeHelpers";
 
 interface ClientAlertItem {
   type: "client";
@@ -73,11 +79,14 @@ type AlertItem = ClientAlertItem | SupplierAlertItem;
 
 export const ExpirationAlerts: React.FC = () => {
   const { t, resolvedLanguage } = useTranslation();
-  const { clients, suppliers } = useDataStore();
+  const isEn = resolvedLanguage === "en";
+  const { clients, suppliers, saveClient } = useDataStore();
 
   const [scope, setScope] = useState<"all" | "clients" | "suppliers">("all");
   const [filter, setFilter] = useState<"all" | "warning" | "expired">("all");
   const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [isQueueOpen, setIsQueueOpen] = useState(false);
 
   // Modals state
   const [clientToRenew, setClientToRenew] = useState<{
@@ -92,6 +101,7 @@ export const ExpirationAlerts: React.FC = () => {
 
   const [selectedSub, setSelectedSub] = useState<{
     sub: ClientSubscription;
+    client?: Client;
     clientName?: string;
     phone?: string;
     isRenewal?: boolean;
@@ -201,6 +211,53 @@ export const ExpirationAlerts: React.FC = () => {
 
     return true;
   });
+
+  const todayISO = getTodayISODate();
+
+  const markClientSubNotifiedToday = (
+    client: Client,
+    sub: ClientSubscription,
+  ) => {
+    const latestClient = clients.find((c) => c.id === client.id) || client;
+    const updatedSubs = latestClient.subscriptions.map((s) =>
+      s.id === sub.id ? { ...s, lastNotifiedAt: todayISO } : s,
+    );
+    saveClient({
+      ...latestClient,
+      subscriptions: updatedSubs,
+    });
+  };
+
+  const visibleClientItems = filteredItems.filter(
+    (item): item is ClientAlertItem => item.type === "client",
+  );
+
+  const selectedQueueItems: WhatsAppQueueItem[] = visibleClientItems
+    .filter((item) => selectedIds[item.id])
+    .map((item) => ({
+      id: item.id,
+      client: item.client,
+      sub: item.sub,
+    }));
+
+  const dueTodayTomorrowCount = visibleClientItems.filter(
+    (item) => item.days === 0 || item.days === 1,
+  ).length;
+  const unnotifiedTodayCount = visibleClientItems.filter(
+    (item) => item.sub.lastNotifiedAt !== todayISO,
+  ).length;
+
+  const toggleSelectAlert = (id: string) => {
+    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const selectByPredicate = (predicate: (item: ClientAlertItem) => boolean) => {
+    const next: Record<string, boolean> = {};
+    visibleClientItems.forEach((item) => {
+      if (predicate(item)) next[item.id] = true;
+    });
+    setSelectedIds(next);
+  };
 
   return (
     <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#1F1F23] shadow-sm">
@@ -353,6 +410,81 @@ export const ExpirationAlerts: React.FC = () => {
         </div>
       </div>
 
+      {/* Mass WhatsApp Selection Bar (visible when client alerts exist and scope !== 'suppliers') */}
+      {scope !== "suppliers" && visibleClientItems.length > 0 && (
+        <div className="mb-5 p-3 rounded-xl bg-slate-50/90 dark:bg-[#1A1A20] border border-slate-200/80 dark:border-[#2A2A34] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-[#94949E] mr-1">
+              {isEn ? "Quick select:" : "Selección rápida:"}
+            </span>
+
+            {dueTodayTomorrowCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  selectByPredicate((item) => item.days === 0 || item.days === 1)
+                }
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 transition-colors cursor-pointer"
+              >
+                {isEn
+                  ? `Today / Tomorrow (${dueTodayTomorrowCount})`
+                  : `Hoy / Mañana (${dueTodayTomorrowCount})`}
+              </button>
+            )}
+
+            {unnotifiedTodayCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  selectByPredicate(
+                    (item) => item.sub.lastNotifiedAt !== todayISO,
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-[#121216] hover:bg-slate-100 dark:hover:bg-[#22222A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2D2D36] transition-colors cursor-pointer"
+              >
+                {isEn
+                  ? `Not notified today (${unnotifiedTodayCount})`
+                  : `Sin avisar hoy (${unnotifiedTodayCount})`}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => selectByPredicate(() => true)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-[#121216] hover:bg-slate-100 dark:hover:bg-[#22222A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2D2D36] transition-colors cursor-pointer"
+            >
+              {isEn
+                ? `All (${visibleClientItems.length})`
+                : `Todos (${visibleClientItems.length})`}
+            </button>
+
+            {selectedQueueItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds({})}
+                className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+              >
+                {isEn ? "Clear" : "Limpiar"}
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedQueueItems.length === 0}
+            onClick={() => setIsQueueOpen(true)}
+            className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 disabled:hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm shadow-emerald-600/20 transition-all cursor-pointer shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>
+              {isEn
+                ? `WhatsApp Queue (${selectedQueueItems.length})`
+                : `Cola WhatsApp (${selectedQueueItems.length})`}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Grid of Alert Cards */}
       {filteredItems.length === 0 ? (
         <div className="text-center py-12 border border-dashed border-slate-200 dark:border-[#1F1F23] rounded-2xl">
@@ -372,33 +504,72 @@ export const ExpirationAlerts: React.FC = () => {
             const statusInfo = formatCutDateStatus(item.dateStr, resolvedLanguage);
 
             if (item.type === "client") {
+              const isSelected = Boolean(selectedIds[item.id]);
+              const wasNotifiedToday = item.sub.lastNotifiedAt === todayISO;
+
               return (
                 <div
                   key={item.id}
-                  className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#1F1F23] bg-slate-50/60 dark:bg-[#18181E] hover:border-slate-300 dark:hover:border-[#2D2D33] shadow-xs hover:shadow-sm transition-all flex flex-col justify-between gap-3.5 overflow-hidden"
+                  className={`p-4 sm:p-5 rounded-2xl border bg-slate-50/60 dark:bg-[#18181E] shadow-xs hover:shadow-sm transition-all flex flex-col justify-between gap-3.5 overflow-hidden ${
+                    isSelected
+                      ? "border-emerald-500 dark:border-emerald-500 ring-1 ring-emerald-500/25"
+                      : "border-slate-200 dark:border-[#1F1F23] hover:border-slate-300 dark:hover:border-[#2D2D33]"
+                  }`}
                 >
                   <div>
-                    {/* Top Row: Platform Badge + Status Badge (Responsive & Overflow-safe) */}
+                    {/* Top Row: Select Checkbox + Platform Badge + Status Badge */}
                     <div className="flex items-center justify-between gap-2 mb-3 min-h-7 flex-wrap">
-                      <span
-                        className={`${badgeProps.className.replace(/\bshrink-0\b/g, "")} flex items-center gap-1.5`}
-                        style={badgeProps.style}
-                        title={getPlatformDisplayName(item.sub.serviceName)}
-                      >
-                        <PlatformIcon
-                          platform={item.sub.serviceName}
-                          className="w-3.5 h-3.5 shrink-0"
-                        />
-                        <span className="font-semibold text-xs">
-                          {getPlatformDisplayName(item.sub.serviceName)}
-                        </span>
-                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectAlert(item.id)}
+                          className={`p-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                            isSelected
+                              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/15"
+                              : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#25252D]"
+                          }`}
+                          title={
+                            isEn
+                              ? "Select for WhatsApp queue"
+                              : "Seleccionar para cola de WhatsApp"
+                          }
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
 
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 shadow-2xs ${statusInfo.badge}`}
-                      >
-                        {statusInfo.label}
-                      </span>
+                        <span
+                          className={`${badgeProps.className.replace(/\bshrink-0\b/g, "")} flex items-center gap-1.5`}
+                          style={badgeProps.style}
+                          title={getPlatformDisplayName(item.sub.serviceName)}
+                        >
+                          <PlatformIcon
+                            platform={item.sub.serviceName}
+                            className="w-3.5 h-3.5 shrink-0"
+                          />
+                          <span className="font-semibold text-xs">
+                            {getPlatformDisplayName(item.sub.serviceName)}
+                          </span>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {wasNotifiedToday && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 whitespace-nowrap">
+                            <CheckCheck className="w-3 h-3" />
+                            <span>{isEn ? "Notified today" : "Avisado hoy"}</span>
+                          </span>
+                        )}
+
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10.5px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 shadow-2xs ${statusInfo.badge}`}
+                        >
+                          {statusInfo.label}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Clean Customer Identity Box */}
@@ -514,6 +685,7 @@ export const ExpirationAlerts: React.FC = () => {
                       onClick={() =>
                         setSelectedSub({
                           sub: item.sub,
+                          client: item.client,
                           clientName: item.displayName,
                           phone: item.phone,
                         })
@@ -709,8 +881,21 @@ export const ExpirationAlerts: React.FC = () => {
           price={selectedSub.sub.price}
           isRenewal={selectedSub.isRenewal}
           renewedSubs={selectedSub.renewedSubs}
+          onSent={() => {
+            if (selectedSub.client) {
+              markClientSubNotifiedToday(selectedSub.client, selectedSub.sub);
+            }
+          }}
         />
       )}
+
+      {/* WhatsApp Mass Queue Modal */}
+      <WhatsAppQueueModal
+        isOpen={isQueueOpen}
+        onClose={() => setIsQueueOpen(false)}
+        items={selectedQueueItems}
+        onMarkNotified={markClientSubNotifiedToday}
+      />
 
       {/* Client Renewal Modal */}
       {clientToRenew && (
