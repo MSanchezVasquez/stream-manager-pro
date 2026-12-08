@@ -1,16 +1,57 @@
-import { CashTransaction, Client, FreeProfile, Supplier } from '../types';
-import { getDaysRemaining } from './platformHelpers';
+import {
+  CashTransaction,
+  Client,
+  ClientSubscription,
+  FreeProfile,
+  PaymentMethod,
+  PaymentStatus,
+  Supplier,
+} from '../types';
+import {
+  addPeriodToDateString,
+  formatDateToString,
+  getDaysDifference,
+  getDaysRemaining,
+  getPlatformDisplayName,
+} from './platformHelpers';
 import {
   getCurrentMonthKey,
   getMonthCashSummary,
+  getSubPaymentInfo,
+  getTodayISODate,
   getTotalReceivables,
 } from './financeHelpers';
 
 export interface AssistantAction {
-  type: 'NAVIGATE' | 'SEARCH' | 'OPEN_MODAL' | 'CLEAR_SEARCH';
+  type:
+    | 'NAVIGATE'
+    | 'SEARCH'
+    | 'OPEN_MODAL'
+    | 'CLEAR_SEARCH'
+    | 'RENEW_SUBSCRIPTION'
+    | 'WHATSAPP_REMINDER'
+    | 'RECORD_PAYMENT'
+    | 'OPEN_TICKET'
+    | 'QUERY_EMAIL';
   tab?: string;
   query?: string;
   modal?: string;
+  clientName?: string;
+  clientId?: string;
+  platform?: string;
+  subId?: string;
+  periodValue?: number;
+  periodUnit?: 'days' | 'months' | 'years';
+  paymentMethod?: PaymentMethod;
+  markUnpaid?: boolean;
+  templateType?: 'reminder' | 'expired' | 'renewal' | 'welcome';
+  mode?: 'delivery' | 'renewal';
+  email?: string;
+}
+
+export interface AssistantSuggestionChip {
+  label: string;
+  prompt: string;
 }
 
 export interface AssistantDataContext {
@@ -24,14 +65,424 @@ export interface AssistantDataContext {
 export interface AssistantResult {
   reply: string;
   action?: AssistantAction;
+  suggestions?: AssistantSuggestionChip[];
 }
 
-function normalizeText(value: string): string {
+export function normalizeText(value: string): string {
   return value
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
+}
+
+/**
+ * Convierte dictado por voz de correos electrónicos ("carlos arroba gmail punto com")
+ * a formato normalizado ("carlos@gmail.com").
+ */
+export function normalizeSpokenEmail(raw: string): string {
+  return normalizeText(raw)
+    .replace(/\s+arroba\s+/g, '@')
+    .replace(/\s*@\s*/g, '@')
+    .replace(/\s+punto\s+/g, '.')
+    .replace(/\s*\.\s*/g, '.');
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  un: 1,
+  uno: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  quince: 15,
+  veinte: 20,
+  treinta: 30,
+};
+
+const PLATFORM_SYNONYMS: Array<{ keyword: string; matchers: string[]; label: string }> = [
+  { keyword: 'netflix privado', matchers: ['netflix perfil privado', 'perfil privado'], label: 'Netflix Perfil Privado' },
+  { keyword: 'netflix', matchers: ['netflix'], label: 'Netflix' },
+  { keyword: 'disney premium', matchers: ['disney+ premium', 'disney plus premium', 'disney premium'], label: 'Disney+ Premium' },
+  { keyword: 'disney estandar', matchers: ['disney+ estandar', 'disney estandar'], label: 'Disney+ Estándar' },
+  { keyword: 'disney', matchers: ['disney'], label: 'Disney+' },
+  { keyword: 'hbo platino', matchers: ['hbo max platino', 'max platino'], label: 'HBO Max Platino' },
+  { keyword: 'hbo', matchers: ['hbo', 'max'], label: 'HBO Max' },
+  { keyword: 'prime', matchers: ['prime', 'amazon'], label: 'Prime Video' },
+  { keyword: 'youtube', matchers: ['youtube', 'yt'], label: 'Youtube Premium' },
+  { keyword: 'spotify', matchers: ['spotify'], label: 'Spotify Premium' },
+  { keyword: 'crunchyroll', matchers: ['crunchy'], label: 'Crunchyroll Fan' },
+  { keyword: 'paramount', matchers: ['paramount'], label: 'Paramount Plus' },
+  { keyword: 'apple', matchers: ['apple'], label: 'Apple TV' },
+  { keyword: 'dgo', matchers: ['dgo', 'directv'], label: 'DGO' },
+  { keyword: 'vix', matchers: ['vix'], label: 'Vix Premium' },
+  { keyword: 'flujo', matchers: ['flujo'], label: 'Flujo TV' },
+  { keyword: 'movistar', matchers: ['movistar'], label: 'Movistar TV' },
+  { keyword: 'telelatino', matchers: ['telelatino'], label: 'Telelatino' },
+];
+
+export function extractPlatformHint(normalizedPrompt: string): string | undefined {
+  for (const entry of PLATFORM_SYNONYMS) {
+    for (const m of entry.matchers) {
+      const re = new RegExp(`\\b${m.replace('+', '\\+')}\\b`, 'i');
+      if (re.test(normalizedPrompt)) {
+        return entry.label;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function extractDuration(
+  normalizedPrompt: string,
+): { periodValue?: number; periodUnit?: 'days' | 'months' | 'years' } {
+  if (normalizedPrompt.includes('medio mes')) {
+    return { periodValue: 15, periodUnit: 'days' };
+  }
+
+  const numRegex =
+    /(?:por|x|para|de)?\s*(\d+|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|treinta)\s*(dia|dias|mes|meses|ano|anos)\b/i;
+  const match = normalizedPrompt.match(numRegex);
+  if (match) {
+    const rawNum = match[1].toLowerCase();
+    const val = /^\d+$/.test(rawNum) ? parseInt(rawNum, 10) : NUMBER_WORDS[rawNum] || 1;
+    const unitRaw = match[2].toLowerCase();
+    const unit: 'days' | 'months' | 'years' = unitRaw.startsWith('dia')
+      ? 'days'
+      : unitRaw.startsWith('ano')
+        ? 'years'
+        : 'months';
+    return { periodValue: Math.max(1, val), periodUnit: unit };
+  }
+
+  return {};
+}
+
+export function extractPaymentMethodHint(
+  normalizedPrompt: string,
+): { paymentMethod?: PaymentMethod; markUnpaid?: boolean } {
+  const markUnpaid =
+    normalizedPrompt.includes('por cobrar') ||
+    normalizedPrompt.includes('fiado') ||
+    normalizedPrompt.includes('sin pagar') ||
+    normalizedPrompt.includes('pendiente');
+
+  let paymentMethod: PaymentMethod | undefined;
+  if (normalizedPrompt.includes('yape')) paymentMethod = 'yape';
+  else if (normalizedPrompt.includes('plin')) paymentMethod = 'plin';
+  else if (
+    normalizedPrompt.includes('transfer') ||
+    normalizedPrompt.includes('bcp') ||
+    normalizedPrompt.includes('bbva') ||
+    normalizedPrompt.includes('interbank')
+  ) {
+    paymentMethod = 'transfer';
+  } else if (normalizedPrompt.includes('efectivo') || normalizedPrompt.includes('cash')) {
+    paymentMethod = 'cash';
+  } else if (normalizedPrompt.includes('tarjeta')) {
+    paymentMethod = 'card';
+  }
+
+  return { paymentMethod, markUnpaid };
+}
+
+export function findMatchingClients(clients: Client[], clientQuery: string): Client[] {
+  const q = normalizeText(clientQuery);
+  if (!q) return [];
+
+  const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const scored: Array<{ client: Client; score: number }> = [];
+
+  for (const client of clients) {
+    const nameNorm = normalizeText(client.name || '');
+    if (!nameNorm) continue;
+
+    let score = 0;
+    if (nameNorm === q) score = 100;
+    else if (nameNorm.startsWith(q)) score = 80;
+    else if (nameNorm.includes(q)) score = 60;
+    else if (qTokens.length > 0) {
+      const matchedTokens = qTokens.filter((tk) => nameNorm.includes(tk));
+      if (matchedTokens.length === qTokens.length) score = 50;
+      else if (matchedTokens.length > 0) score = 25 * matchedTokens.length;
+    }
+
+    if (score > 0) {
+      if (client.status === 'active') score += 10;
+      scored.push({ client, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 0) return [];
+  const topScore = scored[0].score;
+  // Si hay un match exacto (110 o 100), devolver solo exactos/top
+  if (topScore >= 90) {
+    return scored.filter((s) => s.score >= 90).map((s) => s.client);
+  }
+  return scored.map((s) => s.client);
+}
+
+export function findClientMentionedInText(clients: Client[], normalizedPrompt: string): Client[] {
+  // Ordenar por nombre más largo primero para evitar coincidencias parciales falsas
+  const sorted = [...clients].sort((a, b) => (b.name?.length || 0) - (a.name?.length || 0));
+  const exactHits: Client[] = [];
+
+  for (const client of sorted) {
+    const nameNorm = normalizeText(client.name || '');
+    if (nameNorm.length < 3) continue;
+    if (normalizedPrompt.includes(nameNorm)) {
+      exactHits.push(client);
+    }
+  }
+  if (exactHits.length > 0) return exactHits;
+
+  // Buscar coincidencia por primer nombre o palabra significativa (>= 3 caracteres)
+  const stopWords = new Set([
+    'para',
+    'por',
+    'con',
+    'del',
+    'las',
+    'los',
+    'una',
+    'uno',
+    'mes',
+    'meses',
+    'dia',
+    'dias',
+    'ano',
+    'anos',
+    'renueva',
+    'renovar',
+    'envia',
+    'enviar',
+    'enviale',
+    'manda',
+    'mandale',
+    'avisa',
+    'avisale',
+    'aviso',
+    'recordatorio',
+    'vencimiento',
+    'whatsapp',
+    'cobra',
+    'cobrar',
+    'registra',
+    'registrar',
+    'pago',
+    'pagado',
+    'marca',
+    'marcar',
+    'deuda',
+    'ticket',
+    'comprobante',
+    'entrega',
+    'cliente',
+    'cuenta',
+    'servicio',
+    'yape',
+    'plin',
+    'efectivo',
+    'transferencia',
+    'netflix',
+    'disney',
+    'disney+',
+    'prime',
+    'amazon',
+    'hbo',
+    'max',
+    'youtube',
+    'spotify',
+    'crunchyroll',
+    'paramount',
+    'apple',
+    'vix',
+    'dgo',
+  ]);
+
+  const promptWords = normalizedPrompt
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+  const partialHits: Client[] = [];
+  for (const word of promptWords) {
+    for (const client of sorted) {
+      const nameWords = normalizeText(client.name || '').split(/\s+/);
+      if (nameWords.some((nw) => nw === word || nw.startsWith(word))) {
+        if (!partialHits.some((c) => c.id === client.id)) {
+          partialHits.push(client);
+        }
+      }
+    }
+  }
+
+  return partialHits;
+}
+
+export function findMatchingSubscriptions(
+  client: Client,
+  platformQuery?: string,
+): ClientSubscription[] {
+  const subs = client.subscriptions || [];
+  if (!platformQuery || !platformQuery.trim()) return subs;
+  const pNorm = normalizeText(platformQuery);
+
+  return subs.filter((s) => {
+    const sNorm = normalizeText(getPlatformDisplayName(s.serviceName) + ' ' + s.serviceName);
+    if (pNorm.includes('prime') || pNorm.includes('amazon')) {
+      return sNorm.includes('prime') || sNorm.includes('amazon');
+    }
+    if (pNorm.includes('hbo') || pNorm === 'max') {
+      return sNorm.includes('hbo') || sNorm.includes('max');
+    }
+    if (pNorm.includes('disney')) {
+      return sNorm.includes('disney');
+    }
+    if (pNorm.includes('netflix')) {
+      return sNorm.includes('netflix');
+    }
+    return sNorm.includes(pNorm);
+  });
+}
+
+export function resolveEmailUsageSummary(
+  emailRaw: string,
+  ctx: AssistantDataContext,
+): AssistantResult {
+  const cleaned = normalizeSpokenEmail(emailRaw)
+    .replace(/^(?:el|la|de|correo|cuenta)\s+/i, '')
+    .replace(/[?!.,;:"']+$/g, '')
+    .trim();
+
+  if (!cleaned || cleaned.length < 3) {
+    return {
+      reply: 'Indícame el correo electrónico (o parte del correo) para revisar quiénes lo están usando.',
+    };
+  }
+
+  const matchedUsers: Array<{
+    clientName: string;
+    clientStatus: string;
+    platform: string;
+    email: string;
+    profileName?: string;
+    pin?: string;
+    cutDate?: string;
+  }> = [];
+
+  for (const client of ctx.clients) {
+    for (const sub of client.subscriptions || []) {
+      const subEmail = normalizeText(sub.email || '');
+      if (subEmail && subEmail.includes(cleaned)) {
+        matchedUsers.push({
+          clientName: client.name,
+          clientStatus: client.status === 'active' ? 'Activo' : 'Inactivo',
+          platform: getPlatformDisplayName(sub.serviceName),
+          email: sub.email || '',
+          profileName: sub.profileName,
+          pin: sub.pin,
+          cutDate: sub.cutDate,
+        });
+      }
+    }
+  }
+
+  const matchedSuppliers: Array<{
+    supplierName: string;
+    platform: string;
+    email: string;
+    expirationDate: string;
+    maxProfiles?: number;
+  }> = [];
+
+  for (const sup of ctx.suppliers) {
+    for (const acc of sup.accounts || []) {
+      const accEmail = normalizeText(acc.email || '');
+      if (accEmail && accEmail.includes(cleaned)) {
+        matchedSuppliers.push({
+          supplierName: sup.name,
+          platform: getPlatformDisplayName(acc.serviceName),
+          email: acc.email,
+          expirationDate: acc.expirationDate,
+          maxProfiles: acc.maxProfiles,
+        });
+      }
+    }
+  }
+
+  const matchedFree = ctx.freeProfiles.filter((fp) =>
+    normalizeText(fp.email || '').includes(cleaned),
+  );
+  const freeSlots = matchedFree.reduce((sum, fp) => sum + (Number(fp.quantity) || 0), 0);
+
+  if (
+    matchedUsers.length === 0 &&
+    matchedSuppliers.length === 0 &&
+    matchedFree.length === 0
+  ) {
+    return {
+      reply: `No encontré clientes, proveedores ni perfiles libres asociados al correo "${cleaned}".`,
+    };
+  }
+
+  const lines: string[] = [];
+  if (matchedSuppliers.length > 0) {
+    const supText = matchedSuppliers
+      .map(
+        (s) =>
+          `${s.platform} de ${s.supplierName} (${s.email}, vence ${s.expirationDate}${
+            s.maxProfiles ? `, cap. ${s.maxProfiles}` : ''
+          })`,
+      )
+      .join('; ');
+    lines.push(`🏢 Cuenta proveedor: ${supText}`);
+  }
+
+  if (matchedUsers.length > 0) {
+    const activeMatched = matchedUsers.filter((u) => u.clientStatus === 'Activo');
+    const inactiveMatched = matchedUsers.filter((u) => u.clientStatus !== 'Activo');
+    lines.push(
+      `👥 Clientes usando este correo (${activeMatched.length} activos${
+        inactiveMatched.length > 0 ? `, ${inactiveMatched.length} inactivos` : ''
+      }):`,
+    );
+    matchedUsers.slice(0, 8).forEach((u) => {
+      const details = [
+        u.platform,
+        u.profileName ? `Perfil: ${u.profileName}` : null,
+        u.pin ? `PIN: ${u.pin}` : null,
+        u.cutDate ? `Corte: ${u.cutDate}` : null,
+        u.clientStatus === 'Inactivo' ? '[Inactivo]' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`• ${u.clientName}: ${details}`);
+    });
+  } else {
+    lines.push('👥 Ningún cliente tiene asignado actualmente este correo.');
+  }
+
+  if (freeSlots > 0) {
+    lines.push(`✨ Perfiles libres disponibles en inventario: ${freeSlots}`);
+  }
+
+  return {
+    reply: lines.join('\n'),
+    action: matchedUsers.length > 0 ? { type: 'SEARCH', query: cleaned } : undefined,
+    suggestions: [
+      { label: `🔍 Filtrar por "${cleaned}"`, prompt: `Buscar ${cleaned}` },
+    ],
+  };
 }
 
 export function buildAssistantServerContext(ctx: AssistantDataContext) {
@@ -71,6 +522,36 @@ export function buildAssistantServerContext(ctx: AssistantDataContext) {
   );
   const receivables = getTotalReceivables(ctx.clients);
 
+  // Directorio compacto y sanitizado (sin contraseñas) para que Gemini resuelva consultas y acciones con exactitud
+  const clientsDirectory = ctx.clients.slice(0, 120).map((c) => ({
+    id: c.id,
+    name: c.name,
+    status: c.status,
+    subs: (c.subscriptions || []).map((s) => {
+      const pay = getSubPaymentInfo(s);
+      return {
+        id: s.id,
+        service: getPlatformDisplayName(s.serviceName),
+        email: s.email || '',
+        profile: s.profileName || '',
+        cutDate: s.cutDate,
+        daysRemaining: s.cutDate ? getDaysRemaining(s.cutDate) : null,
+        price: pay.price,
+        pendingAmount: pay.pendingAmount,
+      };
+    }),
+  }));
+
+  const suppliersDirectory = ctx.suppliers.slice(0, 50).map((sup) => ({
+    name: sup.name,
+    accounts: (sup.accounts || []).map((acc) => ({
+      service: getPlatformDisplayName(acc.serviceName),
+      email: acc.email,
+      expirationDate: acc.expirationDate,
+      maxProfiles: acc.maxProfiles,
+    })),
+  }));
+
   return {
     activeTab: ctx.activeTab,
     totalActiveClients: activeClients.length,
@@ -88,6 +569,87 @@ export function buildAssistantServerContext(ctx: AssistantDataContext) {
     realNetThisMonth: realCash.net,
     pendingDebtTotal: receivables.totalDebt,
     pendingDebtCount: receivables.debtorSubscriptionsCount,
+    clientsDirectory,
+    suppliersDirectory,
+  };
+}
+
+/**
+ * Ejecuta una renovación real en el cliente indicado y retorna datos para UI + Deshacer.
+ */
+export function buildRenewedClientSnapshot(params: {
+  client: Client;
+  sub: ClientSubscription;
+  periodValue?: number;
+  periodUnit?: 'days' | 'months' | 'years';
+  paymentMethod?: PaymentMethod;
+  markUnpaid?: boolean;
+}): {
+  updatedClient: Client;
+  updatedSub: ClientSubscription;
+  collectedAmount: number;
+  transactionToCreate?: CashTransaction;
+} {
+  const { client, sub } = params;
+  const todayFormatted = formatDateToString(new Date());
+  const todayISO = getTodayISODate();
+
+  const unit = params.periodUnit || sub.periodUnit || 'months';
+  const val = params.periodValue || sub.periodValue || 1;
+  const baseDate = sub.cutDate || todayFormatted;
+  const newCut = addPeriodToDateString(baseDate, val, unit);
+  const totalDays = getDaysDifference(todayFormatted, newCut);
+  const priceNum = Math.max(0, Number(sub.price) || 0);
+  const payMethod: PaymentMethod = params.paymentMethod || sub.paymentMethod || 'yape';
+  const isUnpaid = Boolean(params.markUnpaid);
+  const paidNum = isUnpaid ? 0 : priceNum;
+  const payStatus: PaymentStatus = isUnpaid ? 'pending' : 'paid';
+
+  const updatedSub: ClientSubscription = {
+    ...sub,
+    cutDate: newCut,
+    periodUnit: unit,
+    periodValue: val,
+    periodDays: totalDays > 0 ? totalDays : 30,
+    status: 'active',
+    price: priceNum,
+    paymentStatus: payStatus,
+    amountPaid: paidNum,
+    paymentMethod: payMethod,
+    ...(paidNum > 0 ? { lastPaidAt: todayISO } : {}),
+  };
+
+  const updatedClient: Client = {
+    ...client,
+    status: 'active',
+    subscriptions: client.subscriptions.map((s) =>
+      s.id === sub.id ? updatedSub : s,
+    ),
+  };
+
+  const transactionToCreate: CashTransaction | undefined =
+    paidNum > 0
+      ? {
+          id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          type: 'income',
+          category: 'client_renewal',
+          amount: paidNum,
+          date: todayISO,
+          createdAt: new Date().toISOString(),
+          paymentMethod: payMethod,
+          description: `${sub.serviceName} — ${client.name}`,
+          clientId: client.id,
+          clientName: client.name,
+          subscriptionId: sub.id,
+          serviceName: sub.serviceName,
+        }
+      : undefined;
+
+  return {
+    updatedClient,
+    updatedSub,
+    collectedAmount: paidNum,
+    transactionToCreate,
   };
 }
 
@@ -103,6 +665,185 @@ export function runLocalAssistant(
   const p = normalizeText(rawPrompt);
   const activeClients = ctx.clients.filter((c) => c.status === 'active');
   const inactiveClients = ctx.clients.filter((c) => c.status !== 'active');
+
+  // 0A. Consultar quiénes usan un correo específico
+  // Ej: "Dime quiénes usan la cuenta de correo netflix01@gmail.com", "Quién usa el correo x@y.com"
+  const spokenNormalized = normalizeSpokenEmail(rawPrompt);
+  const emailRegexMatch = spokenNormalized.match(
+    /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/i,
+  );
+  const looksLikeEmailQuery =
+    p.includes('correo') ||
+    p.includes('email') ||
+    p.includes('quienes usan') ||
+    p.includes('quien usa') ||
+    p.includes('quien esta en') ||
+    p.includes('quienes estan en') ||
+    Boolean(emailRegexMatch);
+
+  if (
+    looksLikeEmailQuery &&
+    (emailRegexMatch ||
+      /(?:correo|email)\s+(?:de\s+)?([^\s?!]+)/i.test(spokenNormalized))
+  ) {
+    if (emailRegexMatch) {
+      return resolveEmailUsageSummary(emailRegexMatch[1], ctx);
+    }
+    const afterKeyword = spokenNormalized.match(
+      /(?:correo|email|cuenta)\s+(?:de\s+)?([^\s?!]+)/i,
+    );
+    if (afterKeyword && afterKeyword[1]) {
+      return resolveEmailUsageSummary(afterKeyword[1], ctx);
+    }
+  }
+
+  // 0B. Renovar suscripción de un cliente
+  // Ej: "Renueva Netflix de Carlos por 1 mes", "Renovar Disney de María 2 meses por Yape"
+  if (p.includes('renueva') || p.includes('renovar') || p.includes('renovacion')) {
+    const platform = extractPlatformHint(p);
+    const { periodValue, periodUnit } = extractDuration(p);
+    const { paymentMethod, markUnpaid } = extractPaymentMethodHint(p);
+    const matchedClients = findClientMentionedInText(ctx.clients, p);
+
+    if (matchedClients.length === 0) {
+      return {
+        reply:
+          'No identifiqué a qué cliente deseas renovar. Dime por ejemplo: "Renueva Netflix de Carlos por 1 mes".',
+      };
+    }
+
+    if (matchedClients.length > 1) {
+      return {
+        reply: `Encontré varios clientes que coinciden (${matchedClients
+          .slice(0, 4)
+          .map((c) => c.name)
+          .join(', ')}). ¿Cuál deseas renovar?`,
+        suggestions: matchedClients.slice(0, 4).map((c) => ({
+          label: `Renovar a ${c.name}`,
+          prompt: `Renueva ${platform || ''} de ${c.name} por ${periodValue || 1} ${
+            periodUnit === 'days' ? 'días' : periodUnit === 'years' ? 'año' : 'mes'
+          }`.replace(/\s+/g, ' '),
+        })),
+      };
+    }
+
+    const targetClient = matchedClients[0];
+    return {
+      reply: '',
+      action: {
+        type: 'RENEW_SUBSCRIPTION',
+        clientId: targetClient.id,
+        clientName: targetClient.name,
+        platform,
+        periodValue,
+        periodUnit,
+        paymentMethod,
+        markUnpaid,
+      },
+    };
+  }
+
+  // 0C. Enviar aviso de vencimiento / WhatsApp a un cliente
+  // Ej: "Envíale aviso de vencimiento a María", "Manda WhatsApp a Carlos"
+  if (
+    (p.includes('envia') ||
+      p.includes('manda') ||
+      p.includes('avisa') ||
+      p.includes('recordatorio') ||
+      p.includes('whatsapp')) &&
+    !p.includes('plantilla')
+  ) {
+    const platform = extractPlatformHint(p);
+    const matchedClients = findClientMentionedInText(ctx.clients, p);
+
+    if (matchedClients.length === 1) {
+      const targetClient = matchedClients[0];
+      return {
+        reply: '',
+        action: {
+          type: 'WHATSAPP_REMINDER',
+          clientId: targetClient.id,
+          clientName: targetClient.name,
+          platform,
+          templateType: p.includes('vencid') ? 'expired' : 'reminder',
+        },
+      };
+    }
+
+    if (matchedClients.length > 1) {
+      return {
+        reply: `Encontré varios clientes (${matchedClients
+          .slice(0, 4)
+          .map((c) => c.name)
+          .join(', ')}). Selecciona a quién enviar el aviso:`,
+        suggestions: matchedClients.slice(0, 4).map((c) => ({
+          label: `WhatsApp a ${c.name}`,
+          prompt: `Envíale aviso de WhatsApp a ${c.name}`,
+        })),
+      };
+    }
+  }
+
+  // 0D. Registrar cobro / marcar pagado a un cliente
+  // Ej: "Cobra la deuda de Pedro por Yape", "Marca pagado a Luis"
+  if (
+    p.includes('cobra ') ||
+    p.includes('cobrar ') ||
+    p.includes('cobra a ') ||
+    p.includes('marca pagad') ||
+    p.includes('marcar pagad') ||
+    p.includes('registra pago') ||
+    p.includes('registrar pago') ||
+    p.includes('ya pago')
+  ) {
+    const platform = extractPlatformHint(p);
+    const { paymentMethod } = extractPaymentMethodHint(p);
+    const matchedClients = findClientMentionedInText(ctx.clients, p);
+
+    if (matchedClients.length === 1) {
+      return {
+        reply: '',
+        action: {
+          type: 'RECORD_PAYMENT',
+          clientId: matchedClients[0].id,
+          clientName: matchedClients[0].name,
+          platform,
+          paymentMethod,
+        },
+      };
+    }
+
+    if (matchedClients.length > 1) {
+      return {
+        reply: `Encontré varios clientes (${matchedClients
+          .slice(0, 4)
+          .map((c) => c.name)
+          .join(', ')}). ¿De quién registro el pago?`,
+        suggestions: matchedClients.slice(0, 4).map((c) => ({
+          label: `Cobrar a ${c.name}`,
+          prompt: `Cobra la deuda de ${c.name}`,
+        })),
+      };
+    }
+  }
+
+  // 0E. Generar ticket / comprobante de un cliente
+  if (p.includes('ticket') || p.includes('comprobante')) {
+    const platform = extractPlatformHint(p);
+    const matchedClients = findClientMentionedInText(ctx.clients, p);
+    if (matchedClients.length === 1) {
+      return {
+        reply: '',
+        action: {
+          type: 'OPEN_TICKET',
+          clientId: matchedClients[0].id,
+          clientName: matchedClients[0].name,
+          platform,
+          mode: p.includes('renov') ? 'renewal' : 'delivery',
+        },
+      };
+    }
+  }
 
   // 1. Limpiar búsqueda
   if (
@@ -367,7 +1108,7 @@ export function runLocalAssistant(
     };
   }
 
-  // 11. Búsqueda por coincidencia directa con algún nombre de cliente o plataforma mencionada
+  // 11. Búsqueda por coincidencia directa con algún nombre de cliente
   const matchedClient = ctx.clients.find((c) => {
     const nameNorm = normalizeText(c.name);
     return nameNorm.length >= 3 && p.includes(nameNorm);
@@ -386,12 +1127,12 @@ export function runLocalAssistant(
   if (p.includes('hola') || p.includes('buenos') || p.includes('buenas') || p.includes('ayuda')) {
     return {
       reply:
-        '¡Hola! Estoy listo para ayudarte. Puedes decirme o escribir: "Ir a proveedores", "Abrir nuevo cliente", "Ver alertas", "Buscar [nombre]" o "¿Cuántos clientes y cuentas tengo?".',
+        '¡Hola! Ahora puedo ejecutar acciones reales por ti. Prueba decir o escribir:\n• "Renueva Netflix de Carlos por 1 mes"\n• "Envíale aviso de vencimiento a María"\n• "Dime quiénes usan el correo ejemplo@gmail.com"\n• "Cobra la deuda de Pedro por Yape"',
     };
   }
 
   return {
     reply:
-      'Puedo navegar por la app, buscar clientes o consultar tu estado. Prueba con: "Ir a clientes activos", "Ver proveedores", "Abrir nuevo cliente", "Ver alertas" o "Buscar Netflix".',
+      'Puedo navegar, consultar correos o ejecutar acciones reales. Prueba con: "Renueva Netflix de [cliente] por 1 mes", "Envíale aviso a [cliente]" o "¿Quiénes usan el correo [email]?".',
   };
 }
