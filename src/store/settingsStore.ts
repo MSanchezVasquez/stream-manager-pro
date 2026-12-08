@@ -10,11 +10,17 @@ interface SettingsState {
   autoDetectLanguage: boolean;
   weekStartsOn: WeekStart;
   sidebarCollapsed: boolean;
+  dailySummaryEnabled: boolean;
+  dailySummaryTime: string;
+  lastDailySummaryDate: string | null;
   setLanguage: (lang: SupportedLanguage) => void;
   setAutoDetectLanguage: (auto: boolean) => void;
   setWeekStartsOn: (day: WeekStart) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
+  setDailySummaryEnabled: (enabled: boolean) => void;
+  setDailySummaryTime: (time: string) => void;
+  setLastDailySummaryDate: (isoDate: string | null) => void;
   getResolvedLanguage: () => SupportedLanguage;
 }
 
@@ -25,6 +31,9 @@ export const useSettingsStore = create<SettingsState>()(
       autoDetectLanguage: true,
       weekStartsOn: "monday",
       sidebarCollapsed: false,
+      dailySummaryEnabled: false,
+      dailySummaryTime: "09:00",
+      lastDailySummaryDate: null,
 
       setLanguage: (language) => {
         set({ language, autoDetectLanguage: false });
@@ -47,6 +56,12 @@ export const useSettingsStore = create<SettingsState>()(
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebarCollapsed: () =>
         set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+      setDailySummaryEnabled: (dailySummaryEnabled) =>
+        set({ dailySummaryEnabled }),
+      setDailySummaryTime: (dailySummaryTime) =>
+        set({ dailySummaryTime: dailySummaryTime || "09:00" }),
+      setLastDailySummaryDate: (lastDailySummaryDate) =>
+        set({ lastDailySummaryDate }),
       getResolvedLanguage: () => {
         const state = get();
         if (state.autoDetectLanguage) {

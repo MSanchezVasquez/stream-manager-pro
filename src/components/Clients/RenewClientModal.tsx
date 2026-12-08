@@ -9,6 +9,7 @@ import {
   Clock,
   ArrowRight,
   Check,
+  Receipt,
 } from "lucide-react";
 import { DatePicker } from "../common/DatePicker";
 import { PlatformIcon } from "../common/PlatformIcon";
@@ -43,6 +44,10 @@ interface RenewClientModalProps {
     phone?: string,
     allRenewedSubs?: ClientSubscription[],
   ) => void;
+  onShowTicket?: (
+    client: Client,
+    renewedSubs: ClientSubscription[],
+  ) => void;
 }
 
 function getTodayFormatted(): string {
@@ -55,6 +60,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
   client,
   targetSubscriptionId,
   onNotifyWhatsApp,
+  onShowTicket,
 }) => {
   useBodyScrollLock(isOpen);
   const { saveClient, saveTransaction } = useDataStore();
@@ -175,7 +181,9 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     }));
   };
 
-  const handleConfirmRenewal = (shouldNotifyWhatsApp = false) => {
+  const handleConfirmRenewal = (
+    afterAction: "none" | "whatsapp" | "ticket" = "none",
+  ) => {
     if (selectedSubIds.length === 0) return;
 
     const today = getTodayFormatted();
@@ -248,8 +256,10 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     setIsClosed(true);
     onClose();
 
-    if (shouldNotifyWhatsApp && onNotifyWhatsApp && renewed.length > 0) {
+    if (afterAction === "whatsapp" && onNotifyWhatsApp && renewed.length > 0) {
       onNotifyWhatsApp(renewed[0], client.name, client.phone, renewed);
+    } else if (afterAction === "ticket" && onShowTicket && renewed.length > 0) {
+      onShowTicket(updatedClient, renewed);
     }
 
     // Guardado en background desacoplado del ciclo de render del modal
@@ -748,10 +758,23 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
             {t("renewModal.cancel")}
           </button>
 
+          {onShowTicket && (
+            <button
+              type="button"
+              onClick={() => handleConfirmRenewal("ticket")}
+              disabled={selectedSubIds.length === 0}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-[#25252E] hover:bg-slate-200 dark:hover:bg-[#2E2E3A] text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-[#383844] text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              title={resolvedLanguage === "en" ? "Renew & generate ticket" : "Renovar y generar ticket"}
+            >
+              <Receipt className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              <span>{resolvedLanguage === "en" ? "Renew & Ticket" : "Renovar y Ticket"}</span>
+            </button>
+          )}
+
           {onNotifyWhatsApp && (
             <button
               type="button"
-              onClick={() => handleConfirmRenewal(true)}
+              onClick={() => handleConfirmRenewal("whatsapp")}
               disabled={selectedSubIds.length === 0}
               className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-[#25252E] hover:bg-slate-200 dark:hover:bg-[#2E2E3A] text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-[#383844] text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
               title="Renovar y abrir mensaje de WhatsApp"
@@ -763,7 +786,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
 
           <button
             type="button"
-            onClick={() => handleConfirmRenewal(false)}
+            onClick={() => handleConfirmRenewal("none")}
             disabled={selectedSubIds.length === 0}
             className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
           >

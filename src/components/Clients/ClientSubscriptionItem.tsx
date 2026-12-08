@@ -8,6 +8,7 @@ import {
   Check,
   MessageSquare,
   Wallet,
+  Receipt,
 } from "lucide-react";
 import { ClientSubscription } from "../../types";
 import {
@@ -36,6 +37,7 @@ interface ClientSubscriptionItemProps {
   onCopy: (text: string, fieldId: string) => void;
   onNotifyWhatsApp: (sub: ClientSubscription) => void;
   onRecordPayment?: (sub: ClientSubscription) => void;
+  onShowTicket?: (sub: ClientSubscription) => void;
 }
 
 export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
@@ -49,6 +51,7 @@ export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
   onCopy,
   onNotifyWhatsApp,
   onRecordPayment,
+  onShowTicket,
 }) => {
   const { t, resolvedLanguage } = useTranslation();
   const isEn = resolvedLanguage === "en";
@@ -239,15 +242,29 @@ export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
         </div>
       )}
 
-      {/* WhatsApp trigger per subscription */}
-      <button
-        type="button"
-        onClick={() => onNotifyWhatsApp(sub)}
-        className="w-full mt-2 py-1 px-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-      >
-        <MessageSquare className="w-3 h-3" />
-        <span>{t("sub.notifyWhatsApp")}</span>
-      </button>
+      {/* WhatsApp & Ticket triggers per subscription */}
+      <div className="flex items-center gap-1.5 mt-2">
+        <button
+          type="button"
+          onClick={() => onNotifyWhatsApp(sub)}
+          className="flex-1 py-1 px-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <MessageSquare className="w-3 h-3" />
+          <span>{t("sub.notifyWhatsApp")}</span>
+        </button>
+
+        {onShowTicket && (
+          <button
+            type="button"
+            onClick={() => onShowTicket(sub)}
+            title={isEn ? "Delivery ticket (PNG / text)" : "Ticket / Comprobante de entrega"}
+            className="py-1 px-2.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 dark:bg-[#25252E] dark:hover:bg-[#2E2E3A] text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+          >
+            <Receipt className="w-3 h-3" />
+            <span>Ticket</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 };

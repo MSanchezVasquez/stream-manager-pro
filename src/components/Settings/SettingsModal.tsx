@@ -10,15 +10,28 @@ import {
   Palette,
   KeyRound,
   Lock,
-  ShieldCheck,
+  BellRing,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
 } from "lucide-react";
 import { useThemeStore } from "../../store/themeStore";
 import { useSettingsStore, WeekStart } from "../../store/settingsStore";
 import { useAuthStore } from "../../store/authStore";
+import { useDataStore } from "../../store/dataStore";
 import { LANGUAGES } from "../../utils/languages";
 import { useTranslation } from "../../utils/translations";
 import { LanguageFlag } from "../common/LanguageFlag";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
+import {
+  BrowserNotificationPermission,
+  buildDailySummaryMetrics,
+  buildDailySummaryNotification,
+  getBrowserNotificationPermission,
+  isStandalonePWA,
+  requestBrowserNotificationPermission,
+  triggerLocalPushNotification,
+} from "../../utils/dailyNotificationScheduler";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -101,15 +114,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setLanguage,
     setAutoDetectLanguage,
   } = useTranslation();
-  const { weekStartsOn, setWeekStartsOn } = useSettingsStore();
+  const {
+    weekStartsOn,
+    setWeekStartsOn,
+    dailySummaryEnabled,
+    dailySummaryTime,
+    setDailySummaryEnabled,
+    setDailySummaryTime,
+  } = useSettingsStore();
+  const { clients, suppliers } = useDataStore();
 
   const [showLangDropdown, setShowLangDropdown] = useState(false);
+  const [notifPermission, setNotifPermission] =
+    useState<BrowserNotificationPermission>("default");
+  const [testFeedback, setTestFeedback] = useState<string | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setShowLangDropdown(false);
+    setNotifPermission(getBrowserNotificationPermission());
+    setTestFeedback(null);
 
     if (overlayRef.current) {
       gsap.fromTo(
@@ -135,6 +161,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const isEn = resolvedLanguage === "en";
+  const dailyMetrics = buildDailySummaryMetrics(clients, suppliers);
+  const standalonePwa = isStandalonePWA();
+
+  const handleToggleDailySummary = async () => {
+    if (!dailySummaryEnabled) {
+      const currentPerm = getBrowserNotificationPermission();
+      if (currentPerm === "default") {
+        const requested = await requestBrowserNotificationPermission();
+        setNotifPermission(requested);
+        if (requested !== "granted") {
+          setTestFeedback(
+            isEn
+              ? "Allow notifications in your browser to activate daily reminders."
+              : "Acepta el permiso de notificaciones para activar el resumen diario.",
+          );
+          return;
+        }
+      } else if (currentPerm === "denied") {
+        setNotifPermission("denied");
+        setTestFeedback(
+          isEn
+            ? "Notifications are blocked in browser settings."
+            : "Las notificaciones están bloqueadas en la configuración del navegador.",
+        );
+        return;
+      } else if (currentPerm === "unsupported") {
+        setNotifPermission("unsupported");
+        setTestFeedback(
+          isEn
+            ? "On iOS, install the app to Home Screen to enable notifications."
+            : "En iOS, instala la app en tu pantalla de inicio para recibir notificaciones.",
+        );
+        return;
+      }
+      setDailySummaryEnabled(true);
+      setTestFeedback(null);
+    } else {
+      setDailySummaryEnabled(false);
+    }
+  };
+
+  const handleSendTestSummary = async () => {
+    let perm = getBrowserNotificationPermission();
+    if (perm === "default") {
+      perm = await requestBrowserNotificationPermission();
+    }
+    setNotifPermission(perm);
+
+    if (perm !== "granted") {
+      setTestFeedback(
+        isEn
+          ? "Permission not granted. Check browser notification settings."
+          : "Permiso no concedido. Revisa los permisos del navegador.",
+      );
+      return;
+    }
+
+    const { title, body } = buildDailySummaryNotification(
+      dailyMetrics,
+      resolvedLanguage,
+    );
+    const sent = await triggerLocalPushNotification(title, body);
+    setTestFeedback(
+      sent
+        ? isEn
+          ? "Test notification sent!"
+          : "¡Notificación de prueba enviada!"
+        : isEn
+          ? "Could not display notification in this environment."
+          : "No se pudo mostrar la notificación en este entorno.",
+    );
+  };
 
   const currentLang =
     LANGUAGES.find((l) => l.code === resolvedLanguage) || LANGUAGES[0];
@@ -322,6 +422,145 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </SettingsCard>
           )}
+
+          {/* Resumen Diario PWA (Notificaciones Locales) */}
+          <div className="sm:col-span-2 rounded-2xl border border-slate-200 dark:border-[#25252D] bg-slate-50 dark:bg-[#181820] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <BellRing className="w-4 h-4 shrink-0 text-emerald-500" />
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {isEn
+                    ? "Daily Summary Push Reminder (PWA)"
+                    : "Resumen Diario en el Celular (PWA)"}
+                </h4>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleDailySummary}
+                aria-pressed={dailySummaryEnabled}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                  dailySummaryEnabled
+                    ? "bg-emerald-600"
+                    : "bg-slate-300 dark:bg-[#2D2D36]"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ${
+                    dailySummaryEnabled ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-[#94949E] leading-relaxed">
+              {isEn
+                ? "Triggers a local notification once per day after your chosen hour showing accounts due today, expired services, and pending payments."
+                : "Envía una notificación local una vez al día desde la hora elegida indicando cuántas cuentas vencen hoy, cuáles ya vencieron y cuántos cobros están pendientes."}
+            </p>
+
+            {/* Preview strip of today's counts */}
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="p-2 rounded-xl bg-white dark:bg-[#111116] border border-slate-200/80 dark:border-[#25252D]">
+                <p className="text-sm font-black font-cascadia text-amber-600 dark:text-amber-400">
+                  {dailyMetrics.clientsDueToday}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-[#94949E] truncate">
+                  {isEn ? "Due today" : "Vencen hoy"}
+                </p>
+              </div>
+              <div className="p-2 rounded-xl bg-white dark:bg-[#111116] border border-slate-200/80 dark:border-[#25252D]">
+                <p className="text-sm font-black font-cascadia text-rose-600 dark:text-rose-400">
+                  {dailyMetrics.clientsExpired}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-[#94949E] truncate">
+                  {isEn ? "Expired" : "Vencidos"}
+                </p>
+              </div>
+              <div className="p-2 rounded-xl bg-white dark:bg-[#111116] border border-slate-200/80 dark:border-[#25252D]">
+                <p className="text-sm font-black font-cascadia text-indigo-600 dark:text-indigo-400">
+                  {dailyMetrics.pendingCount}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-[#94949E] truncate">
+                  {isEn ? "Unpaid" : "Por cobrar"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#0F0F12] border border-slate-200 dark:border-[#2D2D35] text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{isEn ? "Time:" : "Hora:"}</span>
+                  <input
+                    type="time"
+                    value={dailySummaryTime}
+                    onChange={(e) => setDailySummaryTime(e.target.value)}
+                    className="bg-transparent font-cascadia font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                  />
+                </label>
+
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    notifPermission === "granted"
+                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                      : notifPermission === "denied" ||
+                          notifPermission === "unsupported"
+                        ? "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25"
+                        : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                  }`}
+                >
+                  {notifPermission === "granted" ? (
+                    <CheckCircle2 className="w-3 h-3" />
+                  ) : (
+                    <AlertTriangle className="w-3 h-3" />
+                  )}
+                  <span>
+                    {notifPermission === "granted"
+                      ? isEn
+                        ? "Allowed"
+                        : "Permiso activo"
+                      : notifPermission === "denied"
+                        ? isEn
+                          ? "Blocked"
+                          : "Bloqueado"
+                        : notifPermission === "unsupported"
+                          ? isEn
+                            ? "Install PWA first"
+                            : "Instalar PWA primero"
+                          : isEn
+                            ? "Permission pending"
+                            : "Permiso pendiente"}
+                  </span>
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSendTestSummary}
+                className="px-3.5 py-2 rounded-xl bg-[#1A1A1A] hover:bg-black text-white dark:bg-white dark:hover:bg-slate-200 dark:text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                <span>
+                  {isEn ? "Send test notification" : "Probar notificación"}
+                </span>
+              </button>
+            </div>
+
+            {!standalonePwa && (
+              <p className="text-[11px] text-slate-500 dark:text-[#8E8E98] leading-snug">
+                {isEn
+                  ? "Tip: Install this PWA to your mobile home screen so reminders appear smoothly like native notifications."
+                  : "Tip: En Android/iOS, instala la app en tu pantalla de inicio para recibir estos avisos como notificación móvil."}
+              </p>
+            )}
+
+            {testFeedback && (
+              <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                {testFeedback}
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </div>,

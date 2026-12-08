@@ -14,12 +14,25 @@ import {
   Zap,
   Share2,
   MoreVertical,
+  FileSpreadsheet,
 } from "lucide-react";
+import { useTranslation } from "../../utils/translations";
+import {
+  exportCashLedgerCSV,
+  exportClientsPortfolioCSV,
+} from "../../utils/csvExportHelpers";
 
 export const UserProfile: React.FC = () => {
   const { user } = useAuthStore();
-  const { clients, suppliers, freeProfiles, exportDataJSON, importDataJSON } =
-    useDataStore();
+  const { resolvedLanguage } = useTranslation();
+  const {
+    clients,
+    suppliers,
+    freeProfiles,
+    transactions,
+    exportDataJSON,
+    importDataJSON,
+  } = useDataStore();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -208,26 +221,48 @@ export const UserProfile: React.FC = () => {
           {/* Tarjeta de Backup y Restauración */}
           <div className="bg-white dark:bg-[#16161C] border border-slate-200 dark:border-[#2D2D33] rounded-3xl p-5 shadow-sm">
             <h4 className="font-bold text-sm text-slate-900 dark:text-white mb-3">
-              Respaldos (Backup)
+              Respaldos y Excel (Backup)
             </h4>
             <p className="text-xs text-slate-500 dark:text-[#94949E] mb-4 leading-relaxed">
-              Exporta o importa toda tu base de datos de clientes en formato
-              JSON.
+              Exporta reportes listos para Excel/CSV o respalda/restaura tu base
+              de datos completa en JSON.
             </p>
 
             <div className="space-y-2">
               <button
-                onClick={exportDataJSON}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1A1A22] dark:hover:bg-[#25252D] text-xs font-bold text-slate-800 dark:text-white transition-colors"
+                type="button"
+                onClick={() =>
+                  exportClientsPortfolioCSV(clients, resolvedLanguage)
+                }
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-xs font-bold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" /> Exportar Datos
+                <FileSpreadsheet className="w-4 h-4" /> Exportar Cartera CSV (Excel)
               </button>
 
               <button
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1A1A22] dark:hover:bg-[#25252D] text-xs font-bold text-slate-700 dark:text-[#E4E4E7] transition-colors"
+                type="button"
+                onClick={() =>
+                  exportCashLedgerCSV(transactions, "all", resolvedLanguage)
+                }
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-xs font-bold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
               >
-                <Upload className="w-4 h-4" /> Importar Datos
+                <FileSpreadsheet className="w-4 h-4" /> Exportar Caja Histórica CSV
+              </button>
+
+              <button
+                type="button"
+                onClick={exportDataJSON}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1A1A22] dark:hover:bg-[#25252D] text-xs font-bold text-slate-800 dark:text-white transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" /> Exportar Backup JSON
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#1A1A22] dark:hover:bg-[#25252D] text-xs font-bold text-slate-700 dark:text-[#E4E4E7] transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4" /> Importar Backup JSON
               </button>
               <input
                 type="file"

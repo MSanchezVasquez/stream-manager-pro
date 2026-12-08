@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   UserX,
   RefreshCw,
+  Receipt,
 } from "lucide-react";
 import {
   Client,
@@ -52,6 +53,7 @@ interface ClientModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialClient?: Client | null;
+  onSavedShowTicket?: (savedClient: Client) => void;
 }
 
 function getTodayFormatted(): string {
@@ -74,6 +76,7 @@ export const ClientModal: React.FC<ClientModalProps> = ({
   isOpen,
   onClose,
   initialClient,
+  onSavedShowTicket,
 }) => {
   const { t, resolvedLanguage } = useTranslation();
   const { clients, freeProfiles, saveClient, deleteClient, saveTransaction } =
@@ -321,7 +324,7 @@ export const ClientModal: React.FC<ClientModalProps> = ({
     setDuplicateClient(match || null);
   }, [name, clients, activeClient]);
 
-  const performSave = () => {
+  const performSave = (openTicketAfter = false) => {
     const clientId = activeClient?.id || crypto.randomUUID();
     const todayISO = getTodayISODate();
 
@@ -374,6 +377,9 @@ export const ClientModal: React.FC<ClientModalProps> = ({
     };
 
     onClose();
+    if (openTicketAfter && onSavedShowTicket && updatedSubscriptions.length > 0) {
+      onSavedShowTicket(clientToSave);
+    }
 
     saveClient(clientToSave).then((success) => {
       if (!success) {
@@ -416,23 +422,28 @@ export const ClientModal: React.FC<ClientModalProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const validateBeforeSave = (): boolean => {
     if (!name.trim()) {
       alert("Por favor ingrese el nombre del cliente");
-      return;
+      return false;
     }
     const hasEmptyPlatform = subscriptions.some(
       (s) => !s.serviceName || s.serviceName.trim() === "",
     );
     if (hasEmptyPlatform) {
       alert("Por favor selecciona una plataforma de streaming para cada servicio contratado.");
-      return;
+      return false;
     }
     if (duplicateClient && !confirmDuplicateAnyway) {
-      return;
+      return false;
     }
-    performSave();
+    return true;
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateBeforeSave()) return;
+    performSave(false);
   };
 
   return createPortal(
@@ -1251,14 +1262,39 @@ export const ClientModal: React.FC<ClientModalProps> = ({
             </div>
 
             {/* Sticky Actions Footer */}
-            <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50 dark:bg-[#101014] border-t border-slate-200 dark:border-[#25252D] flex items-center justify-end gap-2.5 sm:gap-3 shrink-0">
+            <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50 dark:bg-[#101014] border-t border-slate-200 dark:border-[#25252D] flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-[#2D2D35] text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-[#1F1F26] transition-colors"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#2D2D35] text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-[#1F1F26] transition-colors cursor-pointer"
               >
                 {t("clientModal.cancel")}
               </button>
+
+              {onSavedShowTicket && subscriptions.length > 0 && (
+                <button
+                  type="button"
+                  disabled={
+                    isSaving || (!!duplicateClient && !confirmDuplicateAnyway)
+                  }
+                  onClick={() => {
+                    if (!validateBeforeSave()) return;
+                    performSave(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  title={
+                    resolvedLanguage === "en"
+                      ? "Save and generate delivery ticket"
+                      : "Guardar y generar comprobante / ticket"
+                  }
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>
+                    {resolvedLanguage === "en" ? "Save & Ticket" : "Guardar y Ticket"}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="submit"
                 disabled={

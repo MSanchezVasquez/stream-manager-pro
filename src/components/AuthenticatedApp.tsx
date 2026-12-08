@@ -1,7 +1,16 @@
-import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useDataStore } from '../store/dataStore';
 import { useVaultStore } from '../store/vaultStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { getTodayISODate } from '../utils/financeHelpers';
+import {
+  buildDailySummaryMetrics,
+  buildDailySummaryNotification,
+  getBrowserNotificationPermission,
+  isScheduledTimeReached,
+  triggerLocalPushNotification,
+} from '../utils/dailyNotificationScheduler';
 
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
@@ -10,6 +19,7 @@ import { FloatingSidebarDrawer } from './FloatingSidebarDrawer';
 import { MobileBottomNav } from './MobileBottomNav';
 import { FullScreenAppLoader, CircularSpinner } from './common/LoadingSpinners';
 import { Menu } from 'lucide-react';
+import { Client } from '../types';
 
 // Core Dashboard components (statically imported for instant render and zero chunk fetch failures)
 import { OverviewCards } from './Dashboard/OverviewCards';
@@ -83,6 +93,11 @@ const AIAssistantModal = lazy(() =>
     default: m.AIAssistantModal,
   })),
 );
+const DeliveryTicketModal = lazy(() =>
+  import('./common/DeliveryTicketModal').then((m) => ({
+    default: m.DeliveryTicketModal,
+  })),
+);
 
 function useDelayedLoading(isLoading: boolean, delay = 400): boolean {
   const [showLoader, setShowLoader] = useState(false);
@@ -101,7 +116,14 @@ function useDelayedLoading(isLoading: boolean, delay = 400): boolean {
 
 export const AuthenticatedApp: React.FC = () => {
   const { user } = useAuthStore();
-  const { loading: dataLoading, subscribeToData } = useDataStore();
+  const { loading: dataLoading, subscribeToData, clients, suppliers } = useDataStore();
+  const {
+    dailySummaryEnabled,
+    dailySummaryTime,
+    lastDailySummaryDate,
+    setLastDailySummaryDate,
+    getResolvedLanguage,
+  } = useSettingsStore();
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isClientModalOpen, setIsClientModalOpen] = useState<boolean>(false);
@@ -110,6 +132,7 @@ export const AuthenticatedApp: React.FC = () => {
   const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [isSetPasswordModalOpen, setIsSetPasswordModalOpen] = useState<boolean>(false);
+  const [savedTicketClient, setSavedTicketClient] = useState<Client | null>(null);
 
   const handleToggleSidebar = () => {
     setIsMobileDrawerOpen((prev) => !prev);
@@ -125,6 +148,48 @@ export const AuthenticatedApp: React.FC = () => {
       useVaultStore.getState().checkVaultStatus(user.uid);
     }
   }, [user?.uid]);
+
+  // Programador diario local (PWA): dispara el resumen del día una vez al día desde la hora configurada
+  useEffect(() => {
+    if (dataLoading || !dailySummaryEnabled) return;
+    if (getBrowserNotificationPermission() !== 'granted') return;
+
+    const checkAndNotify = async () => {
+      const todayISO = getTodayISODate();
+      if (useSettingsStore.getState().lastDailySummaryDate === todayISO) return;
+      if (!isScheduledTimeReached(dailySummaryTime)) return;
+
+      const metrics = buildDailySummaryMetrics(clients, suppliers);
+      const { title, body } = buildDailySummaryNotification(
+        metrics,
+        getResolvedLanguage(),
+      );
+      setLastDailySummaryDate(todayISO);
+      await triggerLocalPushNotification(title, body);
+    };
+
+    checkAndNotify();
+    const interval = window.setInterval(checkAndNotify, 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndNotify();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [
+    dataLoading,
+    dailySummaryEnabled,
+    dailySummaryTime,
+    lastDailySummaryDate,
+    clients,
+    suppliers,
+    getResolvedLanguage,
+    setLastDailySummaryDate,
+  ]);
 
   // Transición suave al cambiar de pestaña
   useEffect(() => {
@@ -294,6 +359,17 @@ export const AuthenticatedApp: React.FC = () => {
           <ClientModal
             isOpen={isClientModalOpen}
             onClose={() => setIsClientModalOpen(false)}
+            onSavedShowTicket={(savedClient) => setSavedTicketClient(savedClient)}
+          />
+        )}
+
+        {savedTicketClient && (
+          <DeliveryTicketModal
+            isOpen={!!savedTicketClient}
+            onClose={() => setSavedTicketClient(null)}
+            client={savedTicketClient}
+            subscriptions={savedTicketClient.subscriptions}
+            mode="delivery"
           />
         )}
 

@@ -15,6 +15,7 @@ import { ClientInlineEditor } from "./ClientInlineEditor";
 import { DeleteClientModal } from "./DeleteClientModal";
 import { RenewClientModal } from "./RenewClientModal";
 import { RecordPaymentModal } from "../Finance/RecordPaymentModal";
+import { DeliveryTicketModal } from "../common/DeliveryTicketModal";
 import { getSubPaymentInfo } from "../../utils/financeHelpers";
 import { useTranslation } from "../../utils/translations";
 
@@ -102,6 +103,11 @@ export const ClientList: React.FC<ClientListProps> = ({
     phone?: string;
     isRenewal?: boolean;
     allRenewedSubs?: ClientSubscription[];
+  } | null>(null);
+  const [ticketTarget, setTicketTarget] = useState<{
+    client: Client;
+    subs: ClientSubscription[];
+    mode: "delivery" | "renewal";
   } | null>(null);
 
   const effectiveSearch = (globalSearchQuery || localSearch).trim();
@@ -471,6 +477,13 @@ export const ClientList: React.FC<ClientListProps> = ({
                         subscription: sub,
                       })
                     }
+                    onShowTicket={(c, sub) =>
+                      setTicketTarget({
+                        client: c,
+                        subs: [sub],
+                        mode: "delivery",
+                      })
+                    }
                   />
                 );
               })}
@@ -495,6 +508,13 @@ export const ClientList: React.FC<ClientListProps> = ({
               allRenewedSubs,
             });
           }}
+          onShowTicket={(updatedClient, renewedSubs) => {
+            setTicketTarget({
+              client: updatedClient,
+              subs: renewedSubs,
+              mode: "renewal",
+            });
+          }}
         />
       )}
 
@@ -504,6 +524,13 @@ export const ClientList: React.FC<ClientListProps> = ({
           isOpen={isClientModalOpen}
           onClose={() => setIsClientModalOpen(false)}
           initialClient={editingClient}
+          onSavedShowTicket={(savedClient) => {
+            setTicketTarget({
+              client: savedClient,
+              subs: savedClient.subscriptions,
+              mode: "delivery",
+            });
+          }}
         />
       )}
 
@@ -543,6 +570,17 @@ export const ClientList: React.FC<ClientListProps> = ({
           onClose={() => setPaymentTarget(null)}
           client={paymentTarget.client}
           subscription={paymentTarget.subscription}
+        />
+      )}
+
+      {/* Delivery / Renewal Ticket Modal */}
+      {ticketTarget && (
+        <DeliveryTicketModal
+          isOpen={!!ticketTarget}
+          onClose={() => setTicketTarget(null)}
+          client={ticketTarget.client}
+          subscriptions={ticketTarget.subs}
+          mode={ticketTarget.mode}
         />
       )}
     </div>

@@ -36,6 +36,7 @@ import { WhatsAppModal } from "../WhatsAppModal";
 import { WhatsAppQueueModal, WhatsAppQueueItem } from "./WhatsAppQueueModal";
 import { RenewClientModal } from "../Clients/RenewClientModal";
 import { RenewSupplierAccountModal } from "../Suppliers/RenewSupplierAccountModal";
+import { DeliveryTicketModal } from "../common/DeliveryTicketModal";
 import {
   Client,
   ClientSubscription,
@@ -97,6 +98,10 @@ export const ExpirationAlerts: React.FC = () => {
   const [supplierAccountToRenew, setSupplierAccountToRenew] = useState<{
     supplier: Supplier;
     account: SupplierAccount;
+  } | null>(null);
+  const [ticketTarget, setTicketTarget] = useState<{
+    client: Client;
+    subs: ClientSubscription[];
   } | null>(null);
 
   const [selectedSub, setSelectedSub] = useState<{
@@ -913,6 +918,23 @@ export const ExpirationAlerts: React.FC = () => {
               renewedSubs: allRenewedSubs,
             });
           }}
+          onShowTicket={(updatedClient, renewedSubs) => {
+            setTicketTarget({
+              client: updatedClient,
+              subs: renewedSubs,
+            });
+          }}
+        />
+      )}
+
+      {/* Renewal Receipt / Ticket Modal */}
+      {ticketTarget && (
+        <DeliveryTicketModal
+          isOpen={!!ticketTarget}
+          onClose={() => setTicketTarget(null)}
+          client={ticketTarget.client}
+          subscriptions={ticketTarget.subs}
+          mode="renewal"
         />
       )}
 
