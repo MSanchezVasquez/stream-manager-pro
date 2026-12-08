@@ -7,6 +7,9 @@ import {
   QuickLink,
   ClientSubscription,
   SupplierAccount,
+  CashTransaction,
+  PaymentMethod,
+  PaymentStatus,
 } from "../types";
 import {
   db,
@@ -27,6 +30,7 @@ interface DataState {
   suppliers: Supplier[];
   freeProfiles: FreeProfile[];
   quickLinks: QuickLink[];
+  transactions: CashTransaction[];
   loading: boolean;
   isSyncing: boolean;
   setIsSyncing: (isSyncing: boolean) => void;
@@ -40,6 +44,20 @@ interface DataState {
   deleteFreeProfile: (profileId: string) => Promise<boolean>;
   saveQuickLink: (link: QuickLink) => Promise<boolean>;
   deleteQuickLink: (linkId: string) => Promise<boolean>;
+  saveTransaction: (tx: CashTransaction) => Promise<boolean>;
+  deleteTransaction: (txId: string) => Promise<boolean>;
+  recordSubscriptionPayment: (
+    clientId: string,
+    subId: string,
+    payload: {
+      paymentAmount: number;
+      paymentMethod: PaymentMethod;
+      paymentDate?: string;
+      notes?: string;
+      registerInCash?: boolean;
+      forceMarkPaid?: boolean;
+    },
+  ) => Promise<boolean>;
   assignFreeProfileToClient: (
     profile: FreeProfile,
     clientId: string,
@@ -355,6 +373,7 @@ export const useDataStore = create<DataState>((set, get) => {
     suppliers: [],
     freeProfiles: [],
     quickLinks: [],
+    transactions: [],
     loading: true,
     isSyncing: false,
     setIsSyncing: (isSyncing) => set({ isSyncing }),
@@ -366,6 +385,7 @@ export const useDataStore = create<DataState>((set, get) => {
           suppliers: [],
           freeProfiles: [],
           quickLinks: [],
+          transactions: [],
           loading: false,
         });
         return () => {};
@@ -437,6 +457,19 @@ export const useDataStore = create<DataState>((set, get) => {
         (data) => set({ quickLinks: data }),
         [],
       );
+      const unsubTransactions = subscribeUserCollection<CashTransaction>(
+        uid,
+        COLLECTIONS.TRANSACTIONS,
+        (data) => {
+          const sorted = [...data].sort((a, b) => {
+            const dateCmp = (b.date || "").localeCompare(a.date || "");
+            if (dateCmp !== 0) return dateCmp;
+            return (b.createdAt || "").localeCompare(a.createdAt || "");
+          });
+          set({ transactions: sorted });
+        },
+        [],
+      );
 
       // Cuando el vault se desbloquea/bloquea (ej. el usuario ingresa la
       // passphrase en el modal), volvemos a descifrar los datos ya cargados
@@ -454,6 +487,7 @@ export const useDataStore = create<DataState>((set, get) => {
         unsubSuppliers();
         unsubProfiles();
         unsubLinks();
+        unsubTransactions();
         unsubVault();
       };
     },
@@ -1055,6 +1089,175 @@ export const useDataStore = create<DataState>((set, get) => {
         return success;
       }),
 
+    // --- CAJA HISTÓRICA / MOVIMIENTOS DE PAGO ---
+    saveTransaction: async (tx) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !tx) return false;
+
+        const previousTransactions = get().transactions;
+
+        set((state) => {
+          const idx = state.transactions.findIndex((t) => t?.id === tx.id);
+          const nextList =
+            idx >= 0
+              ? state.transactions.map((t, i) => (i === idx ? tx : t))
+              : [tx, ...state.transactions];
+          nextList.sort((a, b) => {
+            const dateCmp = (b.date || "").localeCompare(a.date || "");
+            if (dateCmp !== 0) return dateCmp;
+            return (b.createdAt || "").localeCompare(a.createdAt || "");
+          });
+          return { transactions: nextList };
+        });
+
+        const success = await saveUserDocument(
+          uid,
+          COLLECTIONS.TRANSACTIONS,
+          tx,
+        );
+        if (!success) {
+          set({ transactions: previousTransactions });
+        }
+        return success;
+      }),
+
+    deleteTransaction: async (txId) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !txId) return false;
+
+        const previousTransactions = get().transactions;
+
+        set((state) => ({
+          transactions: state.transactions.filter((t) => t?.id !== txId),
+        }));
+
+        const success = await deleteUserDocument(
+          uid,
+          COLLECTIONS.TRANSACTIONS,
+          txId,
+        );
+        if (!success) {
+          set({ transactions: previousTransactions });
+        }
+        return success;
+      }),
+
+    recordSubscriptionPayment: async (clientId, subId, payload) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !clientId || !subId) return false;
+
+        const vaultKey = getVaultKey();
+        const previousClients = get().clients;
+        const targetClient = previousClients.find((c) => c?.id === clientId);
+        if (!targetClient) return false;
+
+        const targetSub = targetClient.subscriptions.find((s) => s.id === subId);
+        if (!targetSub) return false;
+
+        const price = Number(targetSub.price) || 0;
+        const previouslyPaid =
+          targetSub.paymentStatus === "paid"
+            ? targetSub.amountPaid ?? price
+            : targetSub.paymentStatus === "partial"
+              ? Number(targetSub.amountPaid) || 0
+              : 0;
+
+        const addedAmount = Math.max(0, Number(payload.paymentAmount) || 0);
+        const newTotalPaid = Number((previouslyPaid + addedAmount).toFixed(2));
+        const paymentDate =
+          payload.paymentDate || new Date().toISOString().split("T")[0];
+
+        let nextStatus: PaymentStatus = "paid";
+        if (!payload.forceMarkPaid) {
+          if (price > 0) {
+            if (newTotalPaid <= 0) nextStatus = "pending";
+            else if (newTotalPaid + 0.009 < price) nextStatus = "partial";
+            else nextStatus = "paid";
+          } else {
+            nextStatus = addedAmount > 0 ? "paid" : "pending";
+          }
+        }
+
+        const updatedClient: Client = {
+          ...targetClient,
+          subscriptions: targetClient.subscriptions.map((s) =>
+            s.id === subId
+              ? {
+                  ...s,
+                  paymentStatus: nextStatus,
+                  amountPaid:
+                    nextStatus === "paid" && price > 0
+                      ? Math.max(newTotalPaid, price)
+                      : newTotalPaid,
+                  paymentMethod: payload.paymentMethod,
+                  lastPaidAt: paymentDate,
+                }
+              : s,
+          ),
+        };
+
+        set((state) => ({
+          clients: state.clients.map((c) =>
+            c.id === clientId ? updatedClient : c,
+          ),
+        }));
+
+        const encryptedClient = await encryptClient(updatedClient, vaultKey);
+        const clientSaved = await saveUserDocument(
+          uid,
+          COLLECTIONS.CLIENTS,
+          encryptedClient,
+        );
+
+        if (!clientSaved) {
+          set({ clients: previousClients });
+          return false;
+        }
+
+        if (payload.registerInCash !== false && addedAmount > 0) {
+          const tx: CashTransaction = {
+            id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            type: "income",
+            category:
+              previouslyPaid > 0 || targetSub.paymentStatus === "pending"
+                ? "debt_collection"
+                : "client_payment",
+            amount: addedAmount,
+            date: paymentDate,
+            createdAt: new Date().toISOString(),
+            paymentMethod: payload.paymentMethod,
+            description: `${targetSub.serviceName} — ${targetClient.name}`,
+            clientId: targetClient.id,
+            clientName: targetClient.name,
+            subscriptionId: targetSub.id,
+            serviceName: targetSub.serviceName,
+            ...(payload.notes?.trim() ? { notes: payload.notes.trim() } : {}),
+          };
+
+          const previousTransactions = get().transactions;
+          set((state) => ({
+            transactions: [tx, ...state.transactions].sort((a, b) =>
+              (b.date || "").localeCompare(a.date || "") ||
+              (b.createdAt || "").localeCompare(a.createdAt || ""),
+            ),
+          }));
+
+          const txSaved = await saveUserDocument(
+            uid,
+            COLLECTIONS.TRANSACTIONS,
+            tx,
+          );
+          if (!txSaved) {
+            set({ transactions: previousTransactions });
+          }
+        }
+
+        return true;
+      }),
+
     assignFreeProfileToClient: async (profile: FreeProfile, clientId: string) =>
       withSync(async () => {
         const uid = useAuthStore.getState().user?.uid;
@@ -1195,12 +1398,13 @@ export const useDataStore = create<DataState>((set, get) => {
     // memoria). Si vas a permitir esta exportación, muestra una advertencia
     // explícita en la UI (UserProfile.tsx) antes de descargar el archivo.
     exportDataJSON: () => {
-      const { clients, suppliers, freeProfiles, quickLinks } = get();
+      const { clients, suppliers, freeProfiles, quickLinks, transactions } = get();
       const backup = {
         clients,
         suppliers,
         freeProfiles,
         quickLinks,
+        transactions,
         exportedAt: new Date().toISOString(),
       };
       const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(backup, null, 2))}`;
@@ -1250,6 +1454,12 @@ export const useDataStore = create<DataState>((set, get) => {
             set({ quickLinks: parsed.quickLinks });
             for (const l of parsed.quickLinks)
               await saveUserDocument(uid, COLLECTIONS.QUICK_LINKS, l);
+          }
+
+          if (Array.isArray(parsed.transactions)) {
+            set({ transactions: parsed.transactions });
+            for (const tx of parsed.transactions)
+              await saveUserDocument(uid, COLLECTIONS.TRANSACTIONS, tx);
           }
 
           return true;

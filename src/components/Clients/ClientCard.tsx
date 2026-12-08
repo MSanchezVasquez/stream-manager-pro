@@ -31,6 +31,7 @@ interface ClientCardProps {
   onReactivate?: (client: Client) => void;
   onNotifyWhatsApp: (sub: ClientSubscription) => void;
   onRenew?: (client: Client, sub?: ClientSubscription) => void;
+  onRecordPayment?: (client: Client, sub: ClientSubscription) => void;
 }
 
 export const ClientCard: React.FC<ClientCardProps> = ({
@@ -49,6 +50,7 @@ export const ClientCard: React.FC<ClientCardProps> = ({
   onReactivate,
   onNotifyWhatsApp,
   onRenew,
+  onRecordPayment,
 }) => {
   const { t } = useTranslation();
 
@@ -174,6 +176,9 @@ export const ClientCard: React.FC<ClientCardProps> = ({
             copiedField={copiedField}
             onCopy={onCopy}
             onNotifyWhatsApp={onNotifyWhatsApp}
+            onRecordPayment={
+              onRecordPayment ? (s) => onRecordPayment(client, s) : undefined
+            }
           />
         ))}
 

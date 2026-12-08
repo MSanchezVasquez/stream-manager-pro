@@ -14,6 +14,8 @@ import { ClientCard } from "./ClientCard";
 import { ClientInlineEditor } from "./ClientInlineEditor";
 import { DeleteClientModal } from "./DeleteClientModal";
 import { RenewClientModal } from "./RenewClientModal";
+import { RecordPaymentModal } from "../Finance/RecordPaymentModal";
+import { getSubPaymentInfo } from "../../utils/financeHelpers";
 import { useTranslation } from "../../utils/translations";
 
 function useColumnCount(): number {
@@ -67,7 +69,7 @@ export const ClientList: React.FC<ClientListProps> = ({
 
   const [platformFilter, setPlatformFilter] = useState<string>("Todos");
   const [healthFilter, setHealthFilter] = useState<
-    "all" | "healthy" | "warning" | "expired"
+    "all" | "healthy" | "warning" | "expired" | "debt"
   >("all");
   const [sortOrder, setSortOrder] = useState<"name-asc" | "name-desc">("name-asc");
   const [localSearch] = useState<string>("");
@@ -89,6 +91,10 @@ export const ClientList: React.FC<ClientListProps> = ({
   const [clientToRenew, setClientToRenew] = useState<{
     client: Client;
     targetSubId?: string;
+  } | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<{
+    client: Client;
+    subscription: ClientSubscription;
   } | null>(null);
   const [whatsAppSub, setWhatsAppSub] = useState<{
     clientName: string;
@@ -133,8 +139,11 @@ export const ClientList: React.FC<ClientListProps> = ({
       if (!matchesPlat) return false;
     }
 
-    // 2. Health filter
+    // 2. Health / debt filter
     if (healthFilter !== "all") {
+      if (healthFilter === "debt") {
+        return getSubPaymentInfo(sub).hasDebt;
+      }
       const days = getDaysRemaining(sub.cutDate);
       const isExpired = sub.status === "expired" || days < 0;
       const isWarning =
@@ -184,13 +193,15 @@ export const ClientList: React.FC<ClientListProps> = ({
         const d = getDaysRemaining(s.cutDate);
         return s.status !== "expired" && s.status !== "inactive" && d > 5;
       });
+      const hasDebt = subs.some((s) => getSubPaymentInfo(s).hasDebt);
 
       if (hasExpired) acc.expired++;
       if (hasWarning) acc.warning++;
       if (hasHealthy) acc.healthy++;
+      if (hasDebt) acc.debt++;
       return acc;
     },
-    { healthy: 0, warning: 0, expired: 0 },
+    { healthy: 0, warning: 0, expired: 0, debt: 0 },
   );
 
   const totalInPlatformFilter =
@@ -369,7 +380,9 @@ export const ClientList: React.FC<ClientListProps> = ({
                     ? t("clients.healthy")
                     : healthFilter === "warning"
                       ? t("clients.warning")
-                      : t("clients.expired")
+                      : healthFilter === "debt"
+                        ? "Por cobrar"
+                        : t("clients.expired")
                 }).`
               : t("clients.noClientsDesc")}
           </p>
@@ -452,6 +465,12 @@ export const ClientList: React.FC<ClientListProps> = ({
                         targetSubId: sub?.id,
                       })
                     }
+                    onRecordPayment={(c, sub) =>
+                      setPaymentTarget({
+                        client: c,
+                        subscription: sub,
+                      })
+                    }
                   />
                 );
               })}
@@ -516,6 +535,16 @@ export const ClientList: React.FC<ClientListProps> = ({
         isDeleting={false}
         freeProfiles={freeProfiles}
       />
+
+      {/* Quick Payment Collection Modal */}
+      {paymentTarget && (
+        <RecordPaymentModal
+          isOpen={!!paymentTarget}
+          onClose={() => setPaymentTarget(null)}
+          client={paymentTarget.client}
+          subscription={paymentTarget.subscription}
+        />
+      )}
     </div>
   );
 };

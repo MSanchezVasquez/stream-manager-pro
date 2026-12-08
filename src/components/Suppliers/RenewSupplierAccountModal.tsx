@@ -15,10 +15,11 @@ import {
 } from "lucide-react";
 import { DatePicker } from "../common/DatePicker";
 import { PlatformIcon } from "../common/PlatformIcon";
-import { Supplier, SupplierAccount } from "../../types";
+import { Supplier, SupplierAccount, PaymentMethod } from "../../types";
 import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
+import { PAYMENT_METHODS, getTodayISODate } from "../../utils/financeHelpers";
 import {
   getPlatformDisplayName,
   getDaysRemaining,
@@ -42,7 +43,7 @@ export const RenewSupplierAccountModal: React.FC<
   RenewSupplierAccountModalProps
 > = ({ isOpen, onClose, supplier, account }) => {
   useBodyScrollLock(isOpen);
-  const { saveSupplier } = useDataStore();
+  const { saveSupplier, saveTransaction } = useDataStore();
   const { t, resolvedLanguage } = useTranslation();
 
   const [periodUnit, setPeriodUnit] = useState<"days" | "months" | "years">("months");
@@ -52,6 +53,8 @@ export const RenewSupplierAccountModal: React.FC<
   const [customExpirationDate, setCustomExpirationDate] = useState<string>("");
   const [renewalCost, setRenewalCost] = useState<string>("");
   const [renewalNotes, setRenewalNotes] = useState<string>("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("yape");
+  const [registerExpenseInCash, setRegisterExpenseInCash] = useState<boolean>(true);
   const [updatedPassword, setUpdatedPassword] = useState<string>("");
   const [showPasswordInput, setShowPasswordInput] = useState<boolean>(false);
   const [copiedEmail, setCopiedEmail] = useState<boolean>(false);
@@ -80,6 +83,8 @@ export const RenewSupplierAccountModal: React.FC<
 
     setRenewalCost(account.cost !== undefined ? String(account.cost) : "");
     setRenewalNotes("");
+    setPaymentMethod("yape");
+    setRegisterExpenseInCash(true);
     setUpdatedPassword(account.password || "");
     setShowPasswordInput(false);
     setCopiedEmail(false);
@@ -166,10 +171,39 @@ export const RenewSupplierAccountModal: React.FC<
     onClose();
 
     // Guardado en background desacoplado del ciclo de render del modal
+    const todayISO = getTodayISODate();
     setTimeout(() => {
-      saveSupplier(updatedSupplier).catch((err) => {
-        console.error("Error al guardar renovación de proveedor:", err);
-      });
+      saveSupplier(updatedSupplier)
+        .then((saved) => {
+          if (
+            !saved ||
+            !registerExpenseInCash ||
+            isNaN(parsedCost) ||
+            parsedCost <= 0
+          ) {
+            return;
+          }
+          saveTransaction({
+            id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            type: "expense",
+            category: "supplier_payment",
+            amount: Number(parsedCost.toFixed(2)),
+            date: todayISO,
+            createdAt: new Date().toISOString(),
+            paymentMethod,
+            description: `${account.serviceName} — ${supplier.name} (${account.email})`,
+            supplierId: supplier.id,
+            supplierName: supplier.name,
+            supplierAccountId: account.id,
+            serviceName: account.serviceName,
+            ...(renewalNotes.trim() ? { notes: renewalNotes.trim() } : {}),
+          }).catch((err) =>
+            console.error("Error guardando egreso de renovación proveedor:", err),
+          );
+        })
+        .catch((err) => {
+          console.error("Error al guardar renovación de proveedor:", err);
+        });
     }, 0);
   };
 
@@ -503,12 +537,47 @@ export const RenewSupplierAccountModal: React.FC<
                   placeholder={
                     resolvedLanguage === "en"
                       ? "e.g. Paid via transfer"
-                      : "Ej. Yape / Transferencia"
+                      : "Ej. N° operación"
                   }
                   className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-white dark:bg-[#1A1A1E] text-slate-900 dark:text-white text-xs focus:outline-none focus:border-[#c9c918] focus:ring-0 transition-colors"
                 />
               </div>
             </div>
+
+            {parseFloat(renewalCost) > 0 && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1A1A1E] border border-slate-200/80 dark:border-[#2D2D33] space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-[#94949E]">
+                    {resolvedLanguage === "en" ? "Payment Method" : "Método de pago"}
+                  </span>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#2D2D33] bg-white dark:bg-[#141418] text-slate-900 dark:text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm.id} value={pm.id}>
+                        {resolvedLanguage === "en" ? pm.labelEn : pm.labelEs}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={registerExpenseInCash}
+                    onChange={(e) => setRegisterExpenseInCash(e.target.checked)}
+                    className="rounded border-slate-300 text-[#c9c918] focus:ring-0"
+                  />
+                  <span>
+                    {resolvedLanguage === "en"
+                      ? "Log expense automatically in Historical Cash Ledger"
+                      : "Registrar egreso automáticamente en Caja Histórica"}
+                  </span>
+                </label>
+              </div>
+            )}
 
             {/* Optional Credentials Update (e.g. password changed by supplier upon renewal) */}
             <div className="pt-1">

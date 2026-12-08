@@ -20,6 +20,16 @@ export type StreamingPlatform =
 
 export type SubscriptionStatus = "active" | "expired" | "warning" | "inactive";
 
+export type PaymentStatus = "paid" | "pending" | "partial";
+
+export type PaymentMethod =
+  | "yape"
+  | "plin"
+  | "transfer"
+  | "cash"
+  | "card"
+  | "other";
+
 export interface ClientSubscription {
   id: string;
   clientId: string;
@@ -38,6 +48,10 @@ export interface ClientSubscription {
   supplierName?: string;
   notes?: string;
   price?: number;
+  paymentStatus?: PaymentStatus; // Defaults to 'paid' if omitted (legacy data)
+  amountPaid?: number; // Paid amount in the current billing cycle
+  paymentMethod?: PaymentMethod;
+  lastPaidAt?: string; // YYYY-MM-DD
   isFromFreeProfile?: boolean;
   freeProfileId?: string;
   freeProfileSnapshot?: {
@@ -108,6 +122,34 @@ export interface QuickLink {
   title: string;
   url: string;
   category?: string;
+}
+
+export type CashTransactionType = "income" | "expense";
+
+export type CashTransactionCategory =
+  | "client_payment"
+  | "client_renewal"
+  | "debt_collection"
+  | "supplier_payment"
+  | "manual";
+
+export interface CashTransaction {
+  id: string;
+  type: CashTransactionType;
+  category: CashTransactionCategory;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  createdAt: string; // ISO string
+  paymentMethod: PaymentMethod;
+  description: string;
+  clientId?: string;
+  clientName?: string;
+  subscriptionId?: string;
+  supplierId?: string;
+  supplierName?: string;
+  supplierAccountId?: string;
+  serviceName?: StreamingPlatform;
+  notes?: string;
 }
 
 export interface SystemStats {

@@ -12,10 +12,16 @@ import {
 } from "lucide-react";
 import { DatePicker } from "../common/DatePicker";
 import { PlatformIcon } from "../common/PlatformIcon";
-import { Client, ClientSubscription } from "../../types";
+import {
+  Client,
+  ClientSubscription,
+  PaymentMethod,
+  PaymentStatus,
+} from "../../types";
 import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
+import { PAYMENT_METHODS, getTodayISODate } from "../../utils/financeHelpers";
 import {
   getPlatformConfig,
   getPlatformBadgeProps,
@@ -51,7 +57,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
   onNotifyWhatsApp,
 }) => {
   useBodyScrollLock(isOpen);
-  const { saveClient } = useDataStore();
+  const { saveClient, saveTransaction } = useDataStore();
   const { t, resolvedLanguage } = useTranslation();
 
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
@@ -61,6 +67,10 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
   const [renewalBase, setRenewalBase] = useState<"cutDate" | "today">("cutDate");
   const [customCutDates, setCustomCutDates] = useState<Record<string, string>>({});
   const [customPrices, setCustomPrices] = useState<Record<string, number | undefined>>({});
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("paid");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("yape");
+  const [partialAmountStr, setPartialAmountStr] = useState<string>("");
+  const [registerInCash, setRegisterInCash] = useState<boolean>(true);
   const [isClosed, setIsClosed] = useState<boolean>(false);
 
   // Initialize state when modal opens
@@ -97,6 +107,10 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     });
     setCustomPrices(prices);
     setCustomCutDates({});
+    setPaymentStatus("paid");
+    setPaymentMethod(firstSub?.paymentMethod || "yape");
+    setPartialAmountStr("");
+    setRegisterInCash(true);
   }, [isOpen, client, targetSubscriptionId]);
 
   // Recalculate cut dates when periodUnit, periodValue, or renewalBase changes
@@ -165,6 +179,10 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     if (selectedSubIds.length === 0) return;
 
     const today = getTodayFormatted();
+    const todayISO = getTodayISODate();
+    let remainingPartialPool = Math.max(0, parseFloat(partialAmountStr) || 0);
+    const txToCreate: Array<{ sub: ClientSubscription; collected: number }> = [];
+
     const updatedSubscriptions: ClientSubscription[] = client.subscriptions.map((s) => {
       if (!selectedSubIds.includes(s.id)) return s;
 
@@ -177,9 +195,27 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
       );
 
       const totalDays = getDaysDifference(today, newCut);
-      const newPrice = customPrices[s.id] !== undefined ? customPrices[s.id] : s.price;
+      const newPrice = Math.max(
+        0,
+        Number(customPrices[s.id] !== undefined ? customPrices[s.id] : s.price) || 0,
+      );
 
-      return {
+      let subAmountPaid = 0;
+      let subPayStatus: PaymentStatus = paymentStatus;
+      if (paymentStatus === "paid") {
+        subAmountPaid = newPrice;
+        subPayStatus = "paid";
+      } else if (paymentStatus === "pending") {
+        subAmountPaid = 0;
+        subPayStatus = "pending";
+      } else {
+        const alloc = newPrice > 0 ? Math.min(newPrice, remainingPartialPool) : remainingPartialPool;
+        subAmountPaid = Number(alloc.toFixed(2));
+        remainingPartialPool = Math.max(0, Number((remainingPartialPool - alloc).toFixed(2)));
+        subPayStatus = newPrice > 0 && subAmountPaid + 0.009 >= newPrice ? "paid" : "partial";
+      }
+
+      const updatedSub: ClientSubscription = {
         ...s,
         cutDate: newCut,
         periodUnit,
@@ -187,7 +223,17 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
         periodDays: totalDays > 0 ? totalDays : 30,
         status: "active",
         price: newPrice,
+        paymentStatus: subPayStatus,
+        amountPaid: subAmountPaid,
+        paymentMethod,
+        ...(subAmountPaid > 0 ? { lastPaidAt: todayISO } : {}),
       };
+
+      if (registerInCash && subAmountPaid > 0) {
+        txToCreate.push({ sub: updatedSub, collected: subAmountPaid });
+      }
+
+      return updatedSub;
     });
 
     const updatedClient: Client = {
@@ -208,9 +254,29 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
 
     // Guardado en background desacoplado del ciclo de render del modal
     setTimeout(() => {
-      saveClient(updatedClient).catch((err) => {
-        console.error("Error al guardar renovación:", err);
-      });
+      saveClient(updatedClient)
+        .then((saved) => {
+          if (!saved || txToCreate.length === 0) return;
+          txToCreate.forEach(({ sub, collected }) => {
+            saveTransaction({
+              id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              type: "income",
+              category: "client_renewal",
+              amount: collected,
+              date: todayISO,
+              createdAt: new Date().toISOString(),
+              paymentMethod,
+              description: `${sub.serviceName} — ${client.name}`,
+              clientId: client.id,
+              clientName: client.name,
+              subscriptionId: sub.id,
+              serviceName: sub.serviceName,
+            }).catch((err) => console.error("Error guardando movimiento de renovación:", err));
+          });
+        })
+        .catch((err) => {
+          console.error("Error al guardar renovación:", err);
+        });
     }, 0);
   };
 
@@ -573,6 +639,102 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
                     </div>
                   );
                 })}
+            </div>
+
+            {/* 5. Payment Status & Cashflow Registration */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#1A1A1E] border border-slate-200/80 dark:border-[#2D2D33] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-semibold text-slate-700 dark:text-[#94949E]">
+                  {resolvedLanguage === "en" ? "Renewal Payment" : "Pago de la Renovación"}
+                </label>
+
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/80 dark:bg-[#121217] border border-slate-300/60 dark:border-[#2A2A35]">
+                  {(
+                    [
+                      { id: "paid", es: "Pagado", en: "Paid" },
+                      { id: "pending", es: "Por cobrar", en: "Unpaid" },
+                      { id: "partial", es: "Abono", en: "Partial" },
+                    ] as const
+                  ).map((st) => {
+                    const isActive = paymentStatus === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          setPaymentStatus(st.id);
+                          setRegisterInCash(st.id !== "pending");
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                          isActive
+                            ? st.id === "pending"
+                              ? "bg-rose-600 text-white shadow-xs"
+                              : st.id === "partial"
+                                ? "bg-amber-500 text-white shadow-xs"
+                                : "bg-emerald-600 text-white shadow-xs"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        {resolvedLanguage === "en" ? st.en : st.es}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {paymentStatus !== "pending" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 dark:text-[#94949E] mb-1">
+                      {resolvedLanguage === "en" ? "Payment Method" : "Método de pago"}
+                    </label>
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-white dark:bg-[#141418] text-slate-900 dark:text-white text-xs font-semibold focus:outline-none focus:border-emerald-500 cursor-pointer"
+                    >
+                      {PAYMENT_METHODS.map((pm) => (
+                        <option key={pm.id} value={pm.id}>
+                          {resolvedLanguage === "en" ? pm.labelEn : pm.labelEs}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {paymentStatus === "partial" && (
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 dark:text-[#94949E] mb-1">
+                        {resolvedLanguage === "en" ? "Paid Now (S/)" : "Monto abonado ahora (S/)"}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={partialAmountStr}
+                        onChange={(e) => setPartialAmountStr(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-white dark:bg-[#141418] text-slate-900 dark:text-white text-xs font-cascadia font-bold focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {paymentStatus !== "pending" && (
+                <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={registerInCash}
+                    onChange={(e) => setRegisterInCash(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-0"
+                  />
+                  <span>
+                    {resolvedLanguage === "en"
+                      ? "Record income in Historical Cash Ledger"
+                      : "Registrar ingreso automáticamente en Caja Histórica"}
+                  </span>
+                </label>
+              )}
             </div>
           </div>
 

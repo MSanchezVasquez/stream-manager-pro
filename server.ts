@@ -209,6 +209,16 @@ async function startServer() {
     } else if (p.includes("libre") || p.includes("perfil")) {
       action = { type: "NAVIGATE", tab: "free_profiles" };
       reply = "Abriendo el inventario de Perfiles Libres disponibles.";
+    } else if (
+      p.includes("caja") ||
+      p.includes("deuda") ||
+      p.includes("debe") ||
+      p.includes("por cobrar") ||
+      p.includes("pago") ||
+      p.includes("finanza")
+    ) {
+      action = { type: "NAVIGATE", tab: "finance" };
+      reply = `Abriendo Caja Histórica y Cobros. Este mes llevas S/ ${(context?.realIncomeThisMonth ?? 0).toFixed(2)} cobrados y S/ ${(context?.pendingDebtTotal ?? 0).toFixed(2)} por cobrar.`;
     } else if (p.includes("alerta") || p.includes("venc")) {
       action = { type: "NAVIGATE", tab: "alerts" };
       reply = "Mostrando las alertas de vencimiento próximas.";
@@ -297,7 +307,7 @@ Tu rol:
 
 COMANDOS Y ACCIONES DE INTERFAZ:
 Cuando el usuario pida ir a una sección, buscar algo o abrir un modal, debes incluir al final de tu respuesta EXACTAMENTE una línea con el siguiente formato:
-ACTION_JSON:{"type":"NAVIGATE|SEARCH|OPEN_MODAL|CLEAR_SEARCH","tab":"dashboard|clients_active|clients_inactive|suppliers|free_profiles|alerts|templates|links|profile","query":"texto a buscar","modal":"new_client|settings"}
+ACTION_JSON:{"type":"NAVIGATE|SEARCH|OPEN_MODAL|CLEAR_SEARCH","tab":"dashboard|clients_active|clients_inactive|suppliers|free_profiles|finance|alerts|templates|links|profile","query":"texto a buscar","modal":"new_client|settings"}
 
 Valores válidos para "tab":
 - "dashboard" (Resumen general, inicio, métricas)
@@ -305,6 +315,7 @@ Valores válidos para "tab":
 - "clients_inactive" (Clientes inactivos)
 - "suppliers" (Proveedores)
 - "free_profiles" (Perfiles libres o disponibles)
+- "finance" (Caja histórica, pagos, cobros, egresos y deudas por cobrar)
 - "alerts" (Alertas de vencimiento)
 - "templates" (Plantillas de mensajes WhatsApp)
 - "links" (Enlaces rápidos)

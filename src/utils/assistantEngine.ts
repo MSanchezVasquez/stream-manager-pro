@@ -1,5 +1,10 @@
-import { Client, FreeProfile, Supplier } from '../types';
+import { CashTransaction, Client, FreeProfile, Supplier } from '../types';
 import { getDaysRemaining } from './platformHelpers';
+import {
+  getCurrentMonthKey,
+  getMonthCashSummary,
+  getTotalReceivables,
+} from './financeHelpers';
 
 export interface AssistantAction {
   type: 'NAVIGATE' | 'SEARCH' | 'OPEN_MODAL' | 'CLEAR_SEARCH';
@@ -13,6 +18,7 @@ export interface AssistantDataContext {
   clients: Client[];
   suppliers: Supplier[];
   freeProfiles: FreeProfile[];
+  transactions?: CashTransaction[];
 }
 
 export interface AssistantResult {
@@ -59,6 +65,12 @@ export function buildAssistantServerContext(ctx: AssistantDataContext) {
     0,
   );
 
+  const realCash = getMonthCashSummary(
+    ctx.transactions || [],
+    getCurrentMonthKey(),
+  );
+  const receivables = getTotalReceivables(ctx.clients);
+
   return {
     activeTab: ctx.activeTab,
     totalActiveClients: activeClients.length,
@@ -71,6 +83,11 @@ export function buildAssistantServerContext(ctx: AssistantDataContext) {
     totalFreeProfiles: ctx.freeProfiles.length,
     totalFreeSlots,
     monthlyRevenue: Number(monthlyRevenue.toFixed(2)),
+    realIncomeThisMonth: realCash.income,
+    realExpenseThisMonth: realCash.expense,
+    realNetThisMonth: realCash.net,
+    pendingDebtTotal: receivables.totalDebt,
+    pendingDebtCount: receivables.debtorSubscriptionsCount,
   };
 }
 
@@ -288,8 +305,16 @@ export function runLocalAssistant(
     };
   }
 
-  // 8. Consultas financieras / ingresos / cobros
+  // 8. Consultas de Caja Histórica, pagos, deudas, ingresos reales o egresos
   if (
+    p.includes('caja') ||
+    p.includes('deuda') ||
+    p.includes('debe') ||
+    p.includes('por cobrar') ||
+    p.includes('pago') ||
+    p.includes('finanza') ||
+    p.includes('egreso') ||
+    p.includes('gasto') ||
     p.includes('ingreso') ||
     p.includes('ganancia') ||
     p.includes('dinero') ||
@@ -298,8 +323,25 @@ export function runLocalAssistant(
     p.includes('total de ventas')
   ) {
     const summary = buildAssistantServerContext(ctx);
+    const receivables = getTotalReceivables(ctx.clients);
+    const debtPreview = receivables.items
+      .slice(0, 3)
+      .map((i) => `${i.client.name} (${i.sub.serviceName}: S/ ${i.pendingAmount.toFixed(2)})`)
+      .join(', ');
+
+    if (p.includes('deuda') || p.includes('debe') || p.includes('por cobrar')) {
+      return {
+        reply:
+          receivables.debtorSubscriptionsCount > 0
+            ? `Tienes ${receivables.debtorSubscriptionsCount} servicios por cobrar por un total de S/ ${receivables.totalDebt.toFixed(2)}${debtPreview ? `: ${debtPreview}` : ''}. Abriendo Caja y Cobros.`
+            : '¡Excelente! No tienes deudas pendientes por cobrar en este momento.',
+        action: { type: 'NAVIGATE', tab: 'finance' },
+      };
+    }
+
     return {
-      reply: `El total estimado de suscripciones activas (${summary.totalActiveSubscriptions} servicios en ${summary.totalActiveClients} clientes activos) es de ${summary.monthlyRevenue.toFixed(2)}.`,
+      reply: `En Caja este mes llevas S/ ${summary.realIncomeThisMonth.toFixed(2)} en ingresos reales y S/ ${summary.realExpenseThisMonth.toFixed(2)} en egresos (balance neto real: S/ ${summary.realNetThisMonth.toFixed(2)}). Por cobrar: S/ ${summary.pendingDebtTotal.toFixed(2)}.`,
+      action: { type: 'NAVIGATE', tab: 'finance' },
     };
   }
 

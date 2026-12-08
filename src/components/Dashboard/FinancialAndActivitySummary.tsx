@@ -23,6 +23,11 @@ import {
 } from "../../utils/platformHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
 import { useTranslation } from "../../utils/translations";
+import {
+  getCurrentMonthKey,
+  getMonthCashSummary,
+  getTotalReceivables,
+} from "../../utils/financeHelpers";
 
 interface FinancialAndActivitySummaryProps {
   onNavigateTab: (tab: string) => void;
@@ -33,9 +38,11 @@ export const FinancialAndActivitySummary: React.FC<
   FinancialAndActivitySummaryProps
 > = ({ onNavigateTab, onOpenAddClientModal }) => {
   const { resolvedLanguage } = useTranslation();
-  const { clients, suppliers, freeProfiles } = useDataStore();
+  const { clients, suppliers, freeProfiles, transactions } = useDataStore();
 
   const isEn = resolvedLanguage === "en";
+  const realMonthCash = getMonthCashSummary(transactions, getCurrentMonthKey());
+  const receivables = getTotalReceivables(clients);
 
   // Clientes activos
   const activeClients = clients.filter((c) => c.status === "active");
@@ -357,23 +364,51 @@ export const FinancialAndActivitySummary: React.FC<
                 />
               </div>
             </div>
+
+            {/* Resumen de Caja Real del Mes y Por Cobrar */}
+            <button
+              type="button"
+              onClick={() => onNavigateTab("finance")}
+              className="w-full text-left p-2.5 rounded-xl bg-emerald-500/5 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
+                  {isEn ? "Real Cash This Month" : "Caja Real del Mes"}
+                </span>
+                <span className="text-xs font-bold font-cascadia text-slate-900 dark:text-white">
+                  +S/ {realMonthCash.income.toFixed(2)}{" "}
+                  <span className="text-slate-400 font-normal">•</span>{" "}
+                  <span className="text-amber-600 dark:text-amber-400">
+                    -S/ {realMonthCash.expense.toFixed(2)}
+                  </span>
+                </span>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 block">
+                  {isEn ? "Pending Debt" : "Por Cobrar"}
+                </span>
+                <span className="text-xs font-black font-cascadia text-rose-600 dark:text-rose-400">
+                  S/ {receivables.totalDebt.toFixed(2)}
+                </span>
+              </div>
+            </button>
           </div>
         </div>
 
         {/* Footer Card 1 */}
-        <div className="pt-3.5 mt-4 border-t border-slate-200/70 dark:border-[#25252D] flex items-center justify-between text-xs">
+        <div className="pt-3.5 mt-4 border-t border-slate-200/70 dark:border-[#25252D] flex items-center justify-between gap-2 text-xs">
           <span className="text-slate-500 dark:text-slate-400 text-[11px] truncate">
-            {isEn ? "Avg / sub:" : "Promedio / sub:"}{" "}
+            {isEn ? "Avg / sub:" : "Prom / sub:"}{" "}
             <span className="font-semibold text-slate-700 dark:text-slate-200 font-cascadia">
               S/ {averageSubPrice.toFixed(2)}
             </span>
           </span>
           <button
             type="button"
-            onClick={() => onNavigateTab("clients_active")}
+            onClick={() => onNavigateTab("finance")}
             className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold flex items-center gap-1 text-[11px] cursor-pointer shrink-0 whitespace-nowrap"
           >
-            <span>{isEn ? "View Active Clients" : "Ver Clientes Activos"}</span>
+            <span>{isEn ? "Open Cash Ledger" : "Abrir Caja Histórica"}</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>

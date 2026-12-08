@@ -9,11 +9,13 @@ import {
   MessageSquareText,
   ExternalLink,
   PlusCircle,
+  Wallet,
 } from 'lucide-react';
 
 import { useDataStore } from '../store/dataStore';
 import { useTranslation } from '../utils/translations';
 import { PWAInstallButton } from './common/PWAInstallButton';
+import { getTotalReceivables } from '../utils/financeHelpers';
 
 interface SidebarProps {
   activeTab: string;
@@ -70,6 +72,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [freeProfiles],
   );
 
+  const debtCount = useMemo(
+    () => getTotalReceivables(clients).debtorSubscriptionsCount,
+    [clients],
+  );
+
   const menuItems = [
     {
       id: 'dashboard',
@@ -105,6 +112,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Sparkles,
       badge: freeProfilesCount,
       badgeColor: 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400',
+    },
+    {
+      id: 'finance',
+      label: resolvedLanguage === 'en' ? 'Cash & Payments' : 'Caja y Cobros',
+      icon: Wallet,
+      badge: debtCount > 0 ? debtCount : null,
+      badgeColor: 'bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400',
     },
     {
       id: 'alerts',

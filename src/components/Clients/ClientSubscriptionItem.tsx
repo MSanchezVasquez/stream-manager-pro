@@ -7,6 +7,7 @@ import {
   Copy,
   Check,
   MessageSquare,
+  Wallet,
 } from "lucide-react";
 import { ClientSubscription } from "../../types";
 import {
@@ -17,6 +18,10 @@ import {
   getDaysDifference,
   formatSubscriptionPeriod,
 } from "../../utils/platformHelpers";
+import {
+  getPaymentMethodLabel,
+  getSubPaymentInfo,
+} from "../../utils/financeHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
 import { useTranslation } from "../../utils/translations";
 
@@ -30,6 +35,7 @@ interface ClientSubscriptionItemProps {
   copiedField: string | null;
   onCopy: (text: string, fieldId: string) => void;
   onNotifyWhatsApp: (sub: ClientSubscription) => void;
+  onRecordPayment?: (sub: ClientSubscription) => void;
 }
 
 export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
@@ -42,11 +48,14 @@ export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
   copiedField,
   onCopy,
   onNotifyWhatsApp,
+  onRecordPayment,
 }) => {
   const { t, resolvedLanguage } = useTranslation();
+  const isEn = resolvedLanguage === "en";
   const platConfig = getPlatformConfig(sub.serviceName);
   const badgeProps = getPlatformBadgeProps(platConfig);
   const statusInfo = formatCutDateStatus(sub.cutDate, resolvedLanguage);
+  const paymentInfo = getSubPaymentInfo(sub);
   const durationLabel = formatSubscriptionPeriod(
     sub.periodUnit,
     sub.periodValue,
@@ -99,14 +108,49 @@ export const ClientSubscriptionItem: React.FC<ClientSubscriptionItemProps> = ({
       </div>
 
       {typeof sub.price === "number" && sub.price > 0 && (
-        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94949E] bg-white/60 dark:bg-[#0F0F12]/60 px-2.5 py-1.5 rounded-lg border border-slate-200/50 dark:border-[#2D2D33]/50">
-          <span>{t("sub.subPrice")}</span>
+        <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 dark:text-[#94949E] bg-white/60 dark:bg-[#0F0F12]/60 px-2.5 py-1.5 rounded-lg border border-slate-200/50 dark:border-[#2D2D33]/50">
+          <div className="flex items-center gap-1.5">
+            <span>{t("sub.subPrice")}</span>
+            {!paymentInfo.hasDebt && sub.paymentMethod && (
+              <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                {getPaymentMethodLabel(sub.paymentMethod, resolvedLanguage)}
+              </span>
+            )}
+          </div>
           <span className="font-bold font-cascadia text-emerald-600 dark:text-emerald-400">
             S/ {sub.price.toFixed(2)}{" "}
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">
-              {resolvedLanguage === "en" ? `for ${durationLabel}` : `por ${durationLabel}`}
+              {isEn ? `for ${durationLabel}` : `por ${durationLabel}`}
             </span>
           </span>
+        </div>
+      )}
+
+      {paymentInfo.hasDebt && (
+        <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-[11px]">
+          <span className="font-bold text-rose-700 dark:text-rose-300">
+            {paymentInfo.amountPaid > 0
+              ? isEn
+                ? `Paid S/ ${paymentInfo.amountPaid.toFixed(2)} • Owes S/ ${paymentInfo.pendingAmount.toFixed(2)}`
+                : `Abonó S/ ${paymentInfo.amountPaid.toFixed(2)} • Debe S/ ${paymentInfo.pendingAmount.toFixed(2)}`
+              : paymentInfo.pendingAmount > 0
+                ? isEn
+                  ? `Unpaid: S/ ${paymentInfo.pendingAmount.toFixed(2)}`
+                  : `Por cobrar: S/ ${paymentInfo.pendingAmount.toFixed(2)}`
+                : isEn
+                  ? "Payment pending"
+                  : "Cobro pendiente"}
+          </span>
+          {onRecordPayment && (
+            <button
+              type="button"
+              onClick={() => onRecordPayment(sub)}
+              className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+            >
+              <Wallet className="w-3 h-3" />
+              <span>{isEn ? "Collect" : "Cobrar"}</span>
+            </button>
+          )}
         </div>
       )}
 

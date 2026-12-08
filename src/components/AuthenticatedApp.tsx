@@ -38,6 +38,11 @@ const QuickLinksView = lazy(() =>
     default: m.QuickLinksView,
   })),
 );
+const FinanceView = lazy(() =>
+  import('./Finance/FinanceView').then((m) => ({
+    default: m.FinanceView,
+  })),
+);
 const MessageTemplatesView = lazy(() =>
   import('./Templates/MessageTemplatesView').then((m) => ({
     default: m.MessageTemplatesView,
@@ -247,6 +252,8 @@ export const AuthenticatedApp: React.FC = () => {
               {activeTab === 'suppliers' && <SupplierList />}
 
               {activeTab === 'free_profiles' && <FreeProfilesList />}
+
+              {activeTab === 'finance' && <FinanceView />}
 
               {activeTab === 'alerts' && <ExpirationAlerts />}
 

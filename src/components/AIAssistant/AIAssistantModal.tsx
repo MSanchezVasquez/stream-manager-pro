@@ -47,7 +47,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
   onOpenAddClientModal,
   onOpenSettingsModal,
 }) => {
-  const { clients, suppliers, freeProfiles } = useDataStore();
+  const { clients, suppliers, freeProfiles, transactions } = useDataStore();
 
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -151,6 +151,7 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
       clients,
       suppliers,
       freeProfiles,
+      transactions,
     };
     const context = buildAssistantServerContext(dataContext);
 
@@ -477,6 +478,12 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
               className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white dark:bg-[#1A1A1E] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#2D2D33] hover:border-[#c9c918] hover:text-[#7a7a08] dark:hover:text-[#dada28] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
             >
               ➕ Nuevo Cliente
+            </button>
+            <button
+              onClick={() => handleQuickCommand('Ver Caja y Deudas')}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white dark:bg-[#1A1A1E] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#2D2D33] hover:border-[#c9c918] hover:text-[#7a7a08] dark:hover:text-[#dada28] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+            >
+              💰 Caja y Deudas
             </button>
             <button
               onClick={() => handleQuickCommand('Ver Alertas de vencimiento')}

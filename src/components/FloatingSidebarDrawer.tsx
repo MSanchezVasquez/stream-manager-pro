@@ -10,11 +10,13 @@ import {
   ExternalLink,
   PlusCircle,
   X,
+  Wallet,
 } from "lucide-react";
 import { useDataStore } from "../store/dataStore";
 import { AppLogo } from "./AppLogo";
 import { useTranslation } from "../utils/translations";
 import { useBodyScrollLock } from "../utils/useBodyScrollLock";
+import { getTotalReceivables } from "../utils/financeHelpers";
 
 interface FloatingSidebarDrawerProps {
   isOpen: boolean;
@@ -62,6 +64,11 @@ export const FloatingSidebarDrawer: React.FC<FloatingSidebarDrawerProps> = ({
     [freeProfiles],
   );
 
+  const debtCount = useMemo(
+    () => getTotalReceivables(clients).debtorSubscriptionsCount,
+    [clients],
+  );
+
   const menuItems = [
     {
       id: "dashboard",
@@ -97,6 +104,13 @@ export const FloatingSidebarDrawer: React.FC<FloatingSidebarDrawerProps> = ({
       icon: Sparkles,
       badge: freeProfilesCount,
       badgeColor: "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400",
+    },
+    {
+      id: "finance",
+      label: resolvedLanguage === "en" ? "Cash & Payments" : "Caja y Cobros",
+      icon: Wallet,
+      badge: debtCount > 0 ? debtCount : null,
+      badgeColor: "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400",
     },
     {
       id: "alerts",

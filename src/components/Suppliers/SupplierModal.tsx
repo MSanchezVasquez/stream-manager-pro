@@ -14,10 +14,16 @@ import {
   Globe,
   Sparkles,
 } from "lucide-react";
-import { Supplier, SupplierAccount, StreamingPlatform } from "../../types";
+import {
+  Supplier,
+  SupplierAccount,
+  StreamingPlatform,
+  PaymentMethod,
+} from "../../types";
 import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
+import { PAYMENT_METHODS, getTodayISODate } from "../../utils/financeHelpers";
 
 interface SupplierModalProps {
   isOpen: boolean;
@@ -33,7 +39,7 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   accountToEdit,
 }) => {
   useBodyScrollLock(isOpen);
-  const { saveSupplier } = useDataStore();
+  const { saveSupplier, saveTransaction } = useDataStore();
   const { t, resolvedLanguage } = useTranslation();
 
   const [serviceName, setServiceName] = useState<StreamingPlatform>("DGO");
@@ -43,6 +49,9 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
   const [browser, setBrowser] = useState("Google Chrome");
   const [webmailUrl, setWebmailUrl] = useState("");
   const [notes, setNotes] = useState("");
+  const [costStr, setCostStr] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("yape");
+  const [registerExpense, setRegisterExpense] = useState(true);
 
   useEffect(() => {
     if (accountToEdit) {
@@ -53,6 +62,11 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       setBrowser(accountToEdit.browser || "Google Chrome");
       setWebmailUrl(accountToEdit.webmailUrl || "");
       setNotes(accountToEdit.notes || "");
+      setCostStr(
+        accountToEdit.cost !== undefined ? String(accountToEdit.cost) : "",
+      );
+      setPaymentMethod("yape");
+      setRegisterExpense(false);
     } else {
       setServiceName("DGO");
       setEmail("");
@@ -61,6 +75,9 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       setBrowser("Google Chrome");
       setWebmailUrl("");
       setNotes("");
+      setCostStr("");
+      setPaymentMethod("yape");
+      setRegisterExpense(true);
     }
   }, [accountToEdit, isOpen]);
 
@@ -72,6 +89,12 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       alert("Por favor complete correo y contraseña");
       return;
     }
+
+    const parsedCost = parseFloat(costStr);
+    const validCost =
+      !isNaN(parsedCost) && parsedCost > 0
+        ? Number(parsedCost.toFixed(2))
+        : undefined;
 
     const newAcc: SupplierAccount = {
       id: accountToEdit ? accountToEdit.id : `sup-acc-${Date.now()}`,
@@ -85,6 +108,11 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
       webmailUrl,
       notes,
       status: "active",
+      ...(validCost !== undefined
+        ? { cost: validCost }
+        : accountToEdit?.cost !== undefined
+          ? { cost: accountToEdit.cost }
+          : {}),
     };
 
     let updatedAccounts = [...supplier.accounts];
@@ -107,6 +135,26 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
     if (!success) {
       alert(
         "No se pudo guardar la cuenta del proveedor. Verifica tu conexión e inténtalo de nuevo.",
+      );
+      return;
+    }
+
+    if (registerExpense && validCost && validCost > 0) {
+      saveTransaction({
+        id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        type: "expense",
+        category: "supplier_payment",
+        amount: validCost,
+        date: getTodayISODate(),
+        createdAt: new Date().toISOString(),
+        paymentMethod,
+        description: `${serviceName} — ${supplier.name} (${email})`,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        supplierAccountId: newAcc.id,
+        serviceName,
+      }).catch((err) =>
+        console.error("Error logging supplier expense transaction:", err),
       );
     }
   };
@@ -243,6 +291,63 @@ export const SupplierModal: React.FC<SupplierModalProps> = ({
               className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs"
             />
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#94949E] mb-1">
+                {resolvedLanguage === "en"
+                  ? "Purchase Cost (S/ optional)"
+                  : "Costo de compra (S/ opcional)"}
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 font-cascadia">
+                  S/
+                </span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={costStr}
+                  onChange={(e) => setCostStr(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs font-cascadia font-bold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-[#94949E] mb-1">
+                {resolvedLanguage === "en" ? "Payment Method" : "Método de pago"}
+              </label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] text-xs font-semibold cursor-pointer"
+              >
+                {PAYMENT_METHODS.map((pm) => (
+                  <option key={pm.id} value={pm.id}>
+                    {resolvedLanguage === "en" ? pm.labelEn : pm.labelEs}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {parseFloat(costStr) > 0 && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={registerExpense}
+                onChange={(e) => setRegisterExpense(e.target.checked)}
+                className="rounded border-slate-300 text-[#c9c918] focus:ring-0"
+              />
+              <span>
+                {resolvedLanguage === "en"
+                  ? "Log expense in Historical Cash Ledger"
+                  : "Registrar este costo como egreso en Caja Histórica"}
+              </span>
+            </label>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-[#1F1F23]">
             <button

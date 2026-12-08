@@ -3,13 +3,16 @@ import { Activity } from "lucide-react";
 import { useTranslation } from "../../utils/translations";
 
 interface ClientHealthFilterBarProps {
-  healthFilter: "all" | "healthy" | "warning" | "expired";
-  onSelectFilter: (filter: "all" | "healthy" | "warning" | "expired") => void;
+  healthFilter: "all" | "healthy" | "warning" | "expired" | "debt";
+  onSelectFilter: (
+    filter: "all" | "healthy" | "warning" | "expired" | "debt",
+  ) => void;
   totalInPlatformFilter: number;
   healthStats: {
     healthy: number;
     warning: number;
     expired: number;
+    debt: number;
   };
 }
 
@@ -19,7 +22,8 @@ export const ClientHealthFilterBar: React.FC<ClientHealthFilterBarProps> = ({
   totalInPlatformFilter,
   healthStats,
 }) => {
-  const { t } = useTranslation();
+  const { t, resolvedLanguage } = useTranslation();
+  const isEn = resolvedLanguage === "en";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50/80 dark:bg-[#15151A] border border-slate-200/80 dark:border-[#22222A]">
@@ -89,6 +93,22 @@ export const ClientHealthFilterBar: React.FC<ClientHealthFilterBarProps> = ({
           <span>{t("clients.expired")}</span>
           <span className="text-[10px] font-cascadia px-1.5 py-0.2 rounded-full bg-red-500/20 text-red-700 dark:text-red-300">
             {healthStats.expired}
+          </span>
+        </button>
+
+        {/* Por cobrar (Deudas) */}
+        <button
+          onClick={() => onSelectFilter("debt")}
+          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+            healthFilter === "debt"
+              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 shadow-xs border border-rose-500/30"
+              : "text-slate-600 dark:text-[#94949E] hover:bg-rose-500/10 hover:text-rose-600"
+          }`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+          <span>{isEn ? "Unpaid / Debt" : "Por cobrar"}</span>
+          <span className="text-[10px] font-cascadia px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-700 dark:text-rose-300">
+            {healthStats.debt}
           </span>
         </button>
       </div>
