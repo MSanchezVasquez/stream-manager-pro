@@ -19,6 +19,7 @@ import {
   UserX,
   RefreshCw,
   Receipt,
+  Link2,
 } from "lucide-react";
 import {
   Client,
@@ -54,6 +55,7 @@ interface ClientModalProps {
   onClose: () => void;
   initialClient?: Client | null;
   onSavedShowTicket?: (savedClient: Client) => void;
+  onOpenPortal?: (client: Client) => void;
 }
 
 function getTodayFormatted(): string {
@@ -77,6 +79,7 @@ export const ClientModal: React.FC<ClientModalProps> = ({
   onClose,
   initialClient,
   onSavedShowTicket,
+  onOpenPortal,
 }) => {
   const { t, resolvedLanguage } = useTranslation();
   const { clients, freeProfiles, saveClient, deleteClient, saveTransaction } =
@@ -1263,6 +1266,20 @@ export const ClientModal: React.FC<ClientModalProps> = ({
 
             {/* Sticky Actions Footer */}
             <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50 dark:bg-[#101014] border-t border-slate-200 dark:border-[#25252D] flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 shrink-0">
+              {activeClient && onOpenPortal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPortal(activeClient);
+                  }}
+                  className="mr-auto px-3 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Enlace público de consulta para este cliente"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>Enlace cliente</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onClose}

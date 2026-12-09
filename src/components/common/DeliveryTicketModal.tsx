@@ -37,6 +37,7 @@ interface DeliveryTicketModalProps {
   client: Client | null;
   subscriptions: ClientSubscription[];
   mode?: "delivery" | "renewal";
+  businessNameOverride?: string;
 }
 
 function roundedRectPath(
@@ -370,13 +371,15 @@ export const DeliveryTicketModal: React.FC<DeliveryTicketModalProps> = ({
   client,
   subscriptions,
   mode = "delivery",
+  businessNameOverride,
 }) => {
   useBodyScrollLock(isOpen);
   const { resolvedLanguage } = useTranslation();
   const isEn = resolvedLanguage === "en";
-  const businessName =
+  const storeBusinessName =
     useMessageTemplateStore((s) => s.businessName)?.trim() ||
     "StreamManager Pro";
+  const businessName = businessNameOverride?.trim() || storeBusinessName;
 
   const [showPassword, setShowPassword] = useState(true);
   const [copiedText, setCopiedText] = useState(false);

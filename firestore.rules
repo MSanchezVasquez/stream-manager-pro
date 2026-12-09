@@ -1,9 +1,72 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isValidPortalId(id) {
+      return id is string
+        && id.size() >= 10
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPortalDoc(data) {
+      return data.keys().hasAll([
+          'token',
+          'ownerId',
+          'clientId',
+          'clientName',
+          'clientStatus',
+          'businessName',
+          'enabled',
+          'showPassword',
+          'updatedAt',
+          'subscriptions'
+        ])
+        && data.keys().hasOnly([
+          'token',
+          'ownerId',
+          'clientId',
+          'clientName',
+          'clientStatus',
+          'businessName',
+          'supportPhone',
+          'enabled',
+          'showPassword',
+          'updatedAt',
+          'subscriptions'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.token is string && data.token.size() >= 10 && data.token.size() <= 64
+        && data.clientId is string && data.clientId.size() <= 128
+        && data.clientName is string && data.clientName.size() <= 120
+        && data.clientStatus in ['active', 'inactive']
+        && data.businessName is string && data.businessName.size() <= 120
+        && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 40))
+        && data.enabled is bool
+        && data.showPassword is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && data.subscriptions is list && data.subscriptions.size() <= 50;
+    }
+
     match /users/{userId}/{collection}/{docId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    match /client_portals/{portalId} {
+      allow get: if isValidPortalId(portalId) && resource != null && resource.data.enabled == true;
+      allow list: if request.auth != null && resource.data.ownerId == request.auth.uid;
+      allow create: if request.auth != null
+        && isValidPortalId(portalId)
+        && isValidPortalDoc(request.resource.data);
+      allow update: if request.auth != null
+        && isValidPortalId(portalId)
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && isValidPortalDoc(request.resource.data);
+      allow delete: if request.auth != null
+        && isValidPortalId(portalId)
+        && resource.data.ownerId == request.auth.uid;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "Client": {
+      "title": "Client",
+      "description": "Private customer record owned by a reseller, including optional public portal configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "subscriptions": { "type": "array" },
+        "portalToken": { "type": "string", "minLength": 10, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "portalEnabled": { "type": "boolean" },
+        "portalShowPassword": { "type": "boolean" },
+        "portalUpdatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "status", "createdAt", "subscriptions"]
+    },
+    "PublicClientPortal": {
+      "title": "PublicClientPortal",
+      "description": "Sanitized read-only portal snapshot keyed by an unguessable token for customer self-service viewing.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 10, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientStatus": { "type": "string", "enum": ["active", "inactive"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "supportPhone": { "type": "string", "maxLength": 40 },
+        "enabled": { "type": "boolean" },
+        "showPassword": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "subscriptions": { "type": "array" }
+      },
+      "required": [
+        "token",
+        "ownerId",
+        "clientId",
+        "clientName",
+        "clientStatus",
+        "businessName",
+        "enabled",
+        "showPassword",
+        "updatedAt",
+        "subscriptions"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Private customer records owned by authenticated userId."
+    },
+    "/client_portals/{portalId}": {
+      "schema": { "$ref": "#/entities/PublicClientPortal" },
+      "description": "Token-keyed public read-only portal documents synchronized by the owner."
+    }
+  }
+}

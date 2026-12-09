@@ -16,6 +16,8 @@ import { DeleteClientModal } from "./DeleteClientModal";
 import { RenewClientModal } from "./RenewClientModal";
 import { RecordPaymentModal } from "../Finance/RecordPaymentModal";
 import { DeliveryTicketModal } from "../common/DeliveryTicketModal";
+import { ClientPortalModal } from "./ClientPortalModal";
+import { getClientPortalUrl } from "../../utils/clientPortal";
 import { getSubPaymentInfo } from "../../utils/financeHelpers";
 import { useTranslation } from "../../utils/translations";
 
@@ -103,12 +105,16 @@ export const ClientList: React.FC<ClientListProps> = ({
     phone?: string;
     isRenewal?: boolean;
     allRenewedSubs?: ClientSubscription[];
+    portalUrl?: string;
   } | null>(null);
   const [ticketTarget, setTicketTarget] = useState<{
     client: Client;
     subs: ClientSubscription[];
     mode: "delivery" | "renewal";
   } | null>(null);
+  const [portalTargetClient, setPortalTargetClient] = useState<Client | null>(
+    null,
+  );
 
   const effectiveSearch = (globalSearchQuery || localSearch).trim();
 
@@ -463,6 +469,10 @@ export const ClientList: React.FC<ClientListProps> = ({
                         clientName: client.name,
                         sub,
                         phone: client.phone,
+                        portalUrl:
+                          client.portalEnabled && client.portalToken
+                            ? getClientPortalUrl(client.portalToken)
+                            : undefined,
                       })
                     }
                     onRenew={(c, sub) =>
@@ -484,6 +494,7 @@ export const ClientList: React.FC<ClientListProps> = ({
                         mode: "delivery",
                       })
                     }
+                    onOpenPortal={(c) => setPortalTargetClient(c)}
                   />
                 );
               })}
@@ -500,12 +511,17 @@ export const ClientList: React.FC<ClientListProps> = ({
           client={clientToRenew.client}
           targetSubscriptionId={clientToRenew.targetSubId}
           onNotifyWhatsApp={(sub, name, phone, allRenewedSubs) => {
+            const matched = clientToRenew.client;
             setWhatsAppSub({
               clientName: name,
               sub,
               phone,
               isRenewal: true,
               allRenewedSubs,
+              portalUrl:
+                matched.portalEnabled && matched.portalToken
+                  ? getClientPortalUrl(matched.portalToken)
+                  : undefined,
             });
           }}
           onShowTicket={(updatedClient, renewedSubs) => {
@@ -531,6 +547,7 @@ export const ClientList: React.FC<ClientListProps> = ({
               mode: "delivery",
             });
           }}
+          onOpenPortal={(c) => setPortalTargetClient(c)}
         />
       )}
 
@@ -550,6 +567,7 @@ export const ClientList: React.FC<ClientListProps> = ({
           price={whatsAppSub.sub.price}
           isRenewal={whatsAppSub.isRenewal}
           renewedSubs={whatsAppSub.allRenewedSubs}
+          portalUrl={whatsAppSub.portalUrl}
         />
       )}
 
@@ -581,6 +599,15 @@ export const ClientList: React.FC<ClientListProps> = ({
           client={ticketTarget.client}
           subscriptions={ticketTarget.subs}
           mode={ticketTarget.mode}
+        />
+      )}
+
+      {/* Public Client Portal Link Modal */}
+      {portalTargetClient && (
+        <ClientPortalModal
+          isOpen={!!portalTargetClient}
+          onClose={() => setPortalTargetClient(null)}
+          client={portalTargetClient}
         />
       )}
     </div>

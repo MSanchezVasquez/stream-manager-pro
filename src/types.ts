@@ -74,6 +74,43 @@ export interface Client {
   notes?: string;
   createdAt: string;
   subscriptions: ClientSubscription[];
+  portalToken?: string;
+  portalEnabled?: boolean;
+  portalShowPassword?: boolean;
+  portalUpdatedAt?: string;
+}
+
+export interface PublicClientPortalSub {
+  id: string;
+  serviceName: StreamingPlatform;
+  hireDate: string;
+  cutDate: string;
+  periodUnit?: "days" | "months" | "years";
+  periodValue?: number;
+  periodDays?: number;
+  email?: string;
+  password?: string;
+  profileName?: string;
+  pin?: string;
+  status: SubscriptionStatus;
+  price?: number;
+  paymentStatus?: PaymentStatus;
+  amountPaid?: number;
+  paymentMethod?: PaymentMethod;
+}
+
+export interface PublicClientPortalData {
+  token: string;
+  ownerId: string;
+  clientId: string;
+  clientName: string;
+  clientStatus: "active" | "inactive";
+  businessName: string;
+  supportPhone?: string;
+  enabled: boolean;
+  showPassword: boolean;
+  updatedAt: string;
+  subscriptions: PublicClientPortalSub[];
 }
 
 export interface SupplierAccount {

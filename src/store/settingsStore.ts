@@ -13,6 +13,7 @@ interface SettingsState {
   dailySummaryEnabled: boolean;
   dailySummaryTime: string;
   lastDailySummaryDate: string | null;
+  supportWhatsAppPhone: string;
   setLanguage: (lang: SupportedLanguage) => void;
   setAutoDetectLanguage: (auto: boolean) => void;
   setWeekStartsOn: (day: WeekStart) => void;
@@ -21,6 +22,7 @@ interface SettingsState {
   setDailySummaryEnabled: (enabled: boolean) => void;
   setDailySummaryTime: (time: string) => void;
   setLastDailySummaryDate: (isoDate: string | null) => void;
+  setSupportWhatsAppPhone: (phone: string) => void;
   getResolvedLanguage: () => SupportedLanguage;
 }
 
@@ -34,6 +36,7 @@ export const useSettingsStore = create<SettingsState>()(
       dailySummaryEnabled: false,
       dailySummaryTime: "09:00",
       lastDailySummaryDate: null,
+      supportWhatsAppPhone: "",
 
       setLanguage: (language) => {
         set({ language, autoDetectLanguage: false });
@@ -62,6 +65,8 @@ export const useSettingsStore = create<SettingsState>()(
         set({ dailySummaryTime: dailySummaryTime || "09:00" }),
       setLastDailySummaryDate: (lastDailySummaryDate) =>
         set({ lastDailySummaryDate }),
+      setSupportWhatsAppPhone: (supportWhatsAppPhone) =>
+        set({ supportWhatsAppPhone: supportWhatsAppPhone.trim() }),
       getResolvedLanguage: () => {
         const state = get();
         if (state.autoDetectLanguage) {

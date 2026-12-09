@@ -9,6 +9,7 @@ import {
   UserX,
   UserCheck,
   RotateCw,
+  Link2,
 } from "lucide-react";
 import { Client, ClientSubscription } from "../../types";
 import { getClientAccountHealth } from "../../utils/platformHelpers";
@@ -33,6 +34,7 @@ interface ClientCardProps {
   onRenew?: (client: Client, sub?: ClientSubscription) => void;
   onRecordPayment?: (client: Client, sub: ClientSubscription) => void;
   onShowTicket?: (client: Client, sub: ClientSubscription) => void;
+  onOpenPortal?: (client: Client) => void;
 }
 
 export const ClientCard: React.FC<ClientCardProps> = ({
@@ -53,6 +55,7 @@ export const ClientCard: React.FC<ClientCardProps> = ({
   onRenew,
   onRecordPayment,
   onShowTicket,
+  onOpenPortal,
 }) => {
   const { t } = useTranslation();
 
@@ -77,6 +80,24 @@ export const ClientCard: React.FC<ClientCardProps> = ({
 
           {/* Card Header Actions */}
           <div className="flex items-center gap-1 shrink-0">
+            {onOpenPortal && (
+              <button
+                type="button"
+                onClick={() => onOpenPortal(client)}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  client.portalEnabled && client.portalToken
+                    ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20"
+                    : "text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-500/10"
+                }`}
+                title={
+                  client.portalEnabled && client.portalToken
+                    ? "Enlace público activo (clic para compartir o configurar)"
+                    : "Crear enlace público de consulta"
+                }
+              >
+                <Link2 className="w-3.5 h-3.5" />
+              </button>
+            )}
             {client.status === "inactive" && onReactivate && (
               <button
                 onClick={() => onReactivate(client)}

@@ -20,7 +20,17 @@ import {
 } from "../lib/firebase";
 import { useAuthStore } from "./authStore";
 import { useVaultStore } from "./vaultStore";
+import { useMessageTemplateStore } from "./messageTemplateStore";
+import { useSettingsStore } from "./settingsStore";
 import { encryptText, decryptText, isEncryptedPayload } from "../lib/crypto";
+import {
+  buildPublicPortalPayload,
+  deleteClientPortalDocument,
+  generateShortPortalToken,
+  hasLockedVaultFields,
+  PortalSyncResult,
+  syncClientPortalDocument,
+} from "../utils/clientPortal";
 
 const LOCKED_PLACEHOLDER = "🔒 Bloqueado";
 const DECRYPT_ERROR_PLACEHOLDER = "⚠️ No se pudo descifrar";
@@ -62,6 +72,19 @@ interface DataState {
     profile: FreeProfile,
     clientId: string,
   ) => Promise<boolean>;
+  enableClientPortal: (
+    clientId: string,
+    options?: {
+      showPassword?: boolean;
+      regenerate?: boolean;
+      supportPhone?: string;
+    },
+  ) => Promise<{
+    ok: boolean;
+    client?: Client;
+    permissionDenied?: boolean;
+  }>;
+  disableClientPortal: (clientId: string) => Promise<boolean>;
   exportDataJSON: () => void;
   importDataJSON: (jsonStr: string) => Promise<boolean>;
 }
@@ -368,6 +391,28 @@ export const useDataStore = create<DataState>((set, get) => {
   /** Clave de vault vigente en este instante (puede ser null = bloqueado/sin configurar) */
   const getVaultKey = () => useVaultStore.getState().key;
 
+  const syncPortalForClient = async (
+    uid: string,
+    client: Client,
+    supportPhoneOverride?: string,
+  ): Promise<PortalSyncResult | null> => {
+    if (!client.portalToken || !client.portalEnabled) return null;
+    if (hasLockedVaultFields(client)) return null;
+    const businessName = useMessageTemplateStore.getState().businessName;
+    const supportPhone =
+      supportPhoneOverride !== undefined
+        ? supportPhoneOverride
+        : useSettingsStore.getState().supportWhatsAppPhone;
+    const payload = buildPublicPortalPayload({
+      client,
+      ownerId: uid,
+      businessName,
+      supportPhone,
+    });
+    if (!payload) return null;
+    return syncClientPortalDocument(payload);
+  };
+
   return {
     clients: [],
     suppliers: [],
@@ -554,6 +599,10 @@ export const useDataStore = create<DataState>((set, get) => {
           }
         }
 
+        if (client.portalToken && client.portalEnabled) {
+          void syncPortalForClient(uid, client);
+        }
+
         return true;
       }),
 
@@ -599,6 +648,10 @@ export const useDataStore = create<DataState>((set, get) => {
               err,
             );
           }
+        }
+
+        if (clientToDelete?.portalToken) {
+          void deleteClientPortalDocument(clientToDelete.portalToken);
         }
 
         return true;
@@ -945,6 +998,9 @@ export const useDataStore = create<DataState>((set, get) => {
                     COLLECTIONS.CLIENTS,
                     clientToPersist,
                   );
+                  if (changedClient.portalToken && changedClient.portalEnabled) {
+                    await syncPortalForClient(uid, changedClient);
+                  }
                 } catch (err) {
                   console.error(
                     "Error al persistir cliente sincronizado con proveedor:",
@@ -1255,6 +1311,10 @@ export const useDataStore = create<DataState>((set, get) => {
           }
         }
 
+        if (updatedClient.portalToken && updatedClient.portalEnabled) {
+          void syncPortalForClient(uid, updatedClient);
+        }
+
         return true;
       }),
 
@@ -1383,6 +1443,10 @@ export const useDataStore = create<DataState>((set, get) => {
               : state.freeProfiles.filter((p) => p.id !== profile.id),
           }));
 
+          if (decryptedClient.portalToken && decryptedClient.portalEnabled) {
+            void syncPortalForClient(uid, decryptedClient);
+          }
+
           return true;
         } catch (error) {
           console.error(
@@ -1391,6 +1455,113 @@ export const useDataStore = create<DataState>((set, get) => {
           );
           return false;
         }
+      }),
+
+    enableClientPortal: async (clientId, options) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !clientId) return { ok: false };
+
+        const targetClient = get().clients.find((c) => c?.id === clientId);
+        if (!targetClient) return { ok: false };
+
+        const previousClients = get().clients;
+        const oldToken = targetClient.portalToken;
+        const shouldRegenerate = Boolean(options?.regenerate) || !oldToken;
+        const nextToken = shouldRegenerate
+          ? generateShortPortalToken(14)
+          : oldToken!;
+        const nextShowPassword =
+          options?.showPassword !== undefined
+            ? options.showPassword
+            : targetClient.portalShowPassword !== false;
+        const nowIso = new Date().toISOString();
+
+        const updatedClient: Client = {
+          ...targetClient,
+          portalToken: nextToken,
+          portalEnabled: true,
+          portalShowPassword: nextShowPassword,
+          portalUpdatedAt: nowIso,
+        };
+
+        set((state) => ({
+          clients: state.clients.map((c) =>
+            c.id === clientId ? updatedClient : c,
+          ),
+        }));
+
+        const vaultKey = getVaultKey();
+        const clientToPersist = await encryptClient(updatedClient, vaultKey);
+        const saved = await saveUserDocument(
+          uid,
+          COLLECTIONS.CLIENTS,
+          clientToPersist,
+        );
+
+        if (!saved) {
+          set({ clients: previousClients });
+          return { ok: false };
+        }
+
+        if (shouldRegenerate && oldToken && oldToken !== nextToken) {
+          void deleteClientPortalDocument(oldToken);
+        }
+
+        const syncRes = await syncPortalForClient(
+          uid,
+          updatedClient,
+          options?.supportPhone,
+        );
+
+        return {
+          ok: true,
+          client: updatedClient,
+          permissionDenied: Boolean(syncRes?.permissionDenied),
+        };
+      }),
+
+    disableClientPortal: async (clientId) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !clientId) return false;
+
+        const targetClient = get().clients.find((c) => c?.id === clientId);
+        if (!targetClient) return false;
+
+        const previousClients = get().clients;
+        const oldToken = targetClient.portalToken;
+
+        const updatedClient: Client = {
+          ...targetClient,
+          portalEnabled: false,
+          portalUpdatedAt: new Date().toISOString(),
+        };
+
+        set((state) => ({
+          clients: state.clients.map((c) =>
+            c.id === clientId ? updatedClient : c,
+          ),
+        }));
+
+        const vaultKey = getVaultKey();
+        const clientToPersist = await encryptClient(updatedClient, vaultKey);
+        const saved = await saveUserDocument(
+          uid,
+          COLLECTIONS.CLIENTS,
+          clientToPersist,
+        );
+
+        if (!saved) {
+          set({ clients: previousClients });
+          return false;
+        }
+
+        if (oldToken) {
+          await deleteClientPortalDocument(oldToken);
+        }
+
+        return true;
       }),
 
     // --- BACKUP ---
