@@ -31,6 +31,11 @@ import {
   PortalSyncResult,
   syncClientPortalDocument,
 } from "../utils/clientPortal";
+import {
+  findLinkedSupplierAccount,
+  getAccountOccupancyReport,
+  getPlatformFamily,
+} from "../utils/supplierOccupancyHelpers";
 
 const LOCKED_PLACEHOLDER = "🔒 Bloqueado";
 const DECRYPT_ERROR_PLACEHOLDER = "⚠️ No se pudo descifrar";
@@ -52,6 +57,12 @@ interface DataState {
   deleteSupplier: (supplierId: string) => Promise<boolean>;
   saveFreeProfile: (profile: FreeProfile) => Promise<boolean>;
   deleteFreeProfile: (profileId: string) => Promise<boolean>;
+  syncFreeProfilesFromSuppliers: () => Promise<{
+    created: number;
+    updated: number;
+    removed: number;
+    linked: number;
+  }>;
   saveQuickLink: (link: QuickLink) => Promise<boolean>;
   deleteQuickLink: (linkId: string) => Promise<boolean>;
   saveTransaction: (tx: CashTransaction) => Promise<boolean>;
@@ -71,6 +82,12 @@ interface DataState {
   assignFreeProfileToClient: (
     profile: FreeProfile,
     clientId: string,
+    options?: {
+      cutDate?: string;
+      price?: number;
+      profileName?: string;
+      pin?: string;
+    },
   ) => Promise<boolean>;
   enableClientPortal: (
     clientId: string,
@@ -670,22 +687,11 @@ export const useDataStore = create<DataState>((set, get) => {
         const oldSupplier = previousSuppliers.find((s) => s?.id === supplier.id);
 
         const normStr = (v?: string) => (v || "").toLowerCase().trim();
-        const getPlatformFamily = (serviceName?: string): string => {
-          const s = normStr(serviceName);
-          if (s.startsWith("netflix")) return "netflix";
-          if (s.startsWith("disney")) return "disney";
-          if (s.startsWith("hbo max") || s === "max") return "hbomax";
-          if (s.startsWith("prime")) return "prime";
-          if (s.startsWith("youtube")) return "youtube";
-          if (s.startsWith("paramount")) return "paramount";
-          if (s.startsWith("spotify")) return "spotify";
-          if (s.startsWith("crunchyroll")) return "crunchyroll";
-          return s;
-        };
 
         // Detectar y sincronizar perfiles libres y suscripciones de clientes asociados
         let nextProfiles = [...previousProfiles];
         const changedProfilesMap = new Map<string, FreeProfile>();
+        const currentAccIds = new Set((supplier.accounts || []).map((a) => a.id));
         const accSyncTargets: Array<{
           newAcc: SupplierAccount;
           oldAcc?: SupplierAccount;
@@ -700,41 +706,53 @@ export const useDataStore = create<DataState>((set, get) => {
           const oldAccEmail = normStr(oldAcc?.email);
           const newAccService = normStr(newAcc.serviceName);
           const newAccEmail = normStr(newAcc.email);
+          const oldAccFamily = getPlatformFamily(oldAcc?.serviceName);
+          const newAccFamily = getPlatformFamily(newAcc.serviceName);
 
           nextProfiles = nextProfiles.map((fp) => {
             if (!fp) return fp;
 
             const fpService = normStr(fp.serviceName);
             const fpEmail = normStr(fp.email);
+            const fpFamily = getPlatformFamily(fp.serviceName);
 
             // Coincidencia 1: ID directo de cuenta de proveedor
             const isDirectMatch = Boolean(
               fp.supplierAccountId && fp.supplierAccountId === newAcc.id,
             );
 
-            // Coincidencia 2: Mismo proveedor y misma plataforma + correo (anterior o nuevo)
+            // Coincidencia 2: Mismo proveedor y misma familia de plataforma + correo (anterior o nuevo)
             const isSupplierAndPlatformMatch = Boolean(
               fp.supplierId &&
                 fp.supplierId === supplier.id &&
                 ((oldAcc &&
                   oldAccEmail &&
-                  fpService === oldAccService &&
-                  fpEmail === oldAccEmail) ||
+                  fpEmail === oldAccEmail &&
+                  (fpService === oldAccService ||
+                    (Boolean(oldAccFamily) && fpFamily === oldAccFamily))) ||
                   (newAccEmail &&
-                    fpService === newAccService &&
-                    fpEmail === newAccEmail)),
+                    fpEmail === newAccEmail &&
+                    (fpService === newAccService ||
+                      (Boolean(newAccFamily) && fpFamily === newAccFamily)))),
             );
 
-            // Coincidencia 3: Mismo correo y misma plataforma (incluso si no se había guardado supplierId antes)
-            const isPlatformAndEmailMatch = Boolean(
-              (oldAcc &&
-                oldAccEmail &&
-                fpService === oldAccService &&
-                fpEmail === oldAccEmail) ||
-                (newAccEmail &&
-                  fpService === newAccService &&
-                  fpEmail === newAccEmail),
+            // Coincidencia 3: Mismo correo y misma familia de plataforma (cuando no está vinculado a otro proveedor)
+            const belongsToOtherSupplier = Boolean(
+              fp.supplierId && fp.supplierId !== supplier.id,
             );
+            const isPlatformAndEmailMatch =
+              !belongsToOtherSupplier &&
+              Boolean(
+                (oldAcc &&
+                  oldAccEmail &&
+                  fpEmail === oldAccEmail &&
+                  (fpService === oldAccService ||
+                    (Boolean(oldAccFamily) && fpFamily === oldAccFamily))) ||
+                  (newAccEmail &&
+                    fpEmail === newAccEmail &&
+                    (fpService === newAccService ||
+                      (Boolean(newAccFamily) && fpFamily === newAccFamily))),
+              );
 
             if (
               !isDirectMatch &&
@@ -746,9 +764,16 @@ export const useDataStore = create<DataState>((set, get) => {
 
             matchedProfileIds.add(fp.id);
 
+            const preservedServiceName =
+              oldAcc && fpService === oldAccService
+                ? newAcc.serviceName
+                : isDirectMatch && newAccFamily === fpFamily
+                  ? fp.serviceName
+                  : newAcc.serviceName;
+
             const updatedFp: FreeProfile = {
               ...fp,
-              serviceName: newAcc.serviceName,
+              serviceName: preservedServiceName,
               email: newAcc.email,
               password: newAcc.password,
               expirationDate: newAcc.expirationDate || fp.expirationDate,
@@ -778,6 +803,23 @@ export const useDataStore = create<DataState>((set, get) => {
 
           accSyncTargets.push({ newAcc, oldAcc, matchedProfileIds });
         }
+
+        // Limpiar vínculos huérfanos en perfiles libres si se eliminó alguna cuenta de este proveedor
+        nextProfiles = nextProfiles.map((fp) => {
+          if (!fp) return fp;
+          const pointsToDeletedAcc =
+            fp.supplierId === supplier.id &&
+            fp.supplierAccountId &&
+            !currentAccIds.has(fp.supplierAccountId);
+          if (!pointsToDeletedAcc) return fp;
+
+          const unlinked: FreeProfile = { ...fp };
+          delete unlinked.supplierId;
+          delete unlinked.supplierName;
+          delete unlinked.supplierAccountId;
+          changedProfilesMap.set(unlinked.id, unlinked);
+          return unlinked;
+        });
 
         // Sincronizar clientes (activos e inactivos) vinculados a estas cuentas de proveedor
         const changedClientsMap = new Map<string, Client>();
@@ -1024,10 +1066,33 @@ export const useDataStore = create<DataState>((set, get) => {
         const uid = useAuthStore.getState().user?.uid;
         if (!uid || !supplierId) return false;
 
+        const vaultKey = getVaultKey();
         const previousSuppliers = get().suppliers;
+        const previousProfiles = get().freeProfiles;
+        const deletedSupplier = previousSuppliers.find((s) => s?.id === supplierId);
+        const deletedAccIds = new Set(
+          (deletedSupplier?.accounts || []).map((a) => a.id),
+        );
+
+        const unlinkedProfiles: FreeProfile[] = [];
+        const nextProfiles = previousProfiles.map((fp) => {
+          if (!fp) return fp;
+          const isLinkedToDeleted =
+            fp.supplierId === supplierId ||
+            (fp.supplierAccountId && deletedAccIds.has(fp.supplierAccountId));
+          if (!isLinkedToDeleted) return fp;
+
+          const cleaned: FreeProfile = { ...fp };
+          delete cleaned.supplierId;
+          delete cleaned.supplierName;
+          delete cleaned.supplierAccountId;
+          unlinkedProfiles.push(cleaned);
+          return cleaned;
+        });
 
         set((state) => ({
           suppliers: state.suppliers.filter((s) => s?.id !== supplierId),
+          freeProfiles: nextProfiles,
         }));
 
         const success = await deleteUserDocument(
@@ -1036,8 +1101,26 @@ export const useDataStore = create<DataState>((set, get) => {
           supplierId,
         );
         if (!success) {
-          set({ suppliers: previousSuppliers });
+          set({ suppliers: previousSuppliers, freeProfiles: previousProfiles });
+          return false;
         }
+
+        if (unlinkedProfiles.length > 0) {
+          await Promise.all(
+            unlinkedProfiles.map(async (fp) => {
+              try {
+                const encrypted = await encryptFreeProfile(fp, vaultKey);
+                await saveUserDocument(uid, COLLECTIONS.FREE_PROFILES, encrypted);
+              } catch (err) {
+                console.error(
+                  "Error al desvincular perfil libre de proveedor eliminado:",
+                  err,
+                );
+              }
+            }),
+          );
+        }
+
         return success;
       }),
 
@@ -1049,18 +1132,68 @@ export const useDataStore = create<DataState>((set, get) => {
 
         const vaultKey = getVaultKey();
         const previousProfiles = get().freeProfiles;
+        const allSuppliers = get().suppliers;
+
+        let normalizedProfile: FreeProfile = { ...profile };
+
+        if (normalizedProfile.supplierAccountId === "") {
+          // Desvinculación explícita desde la UI
+          delete normalizedProfile.supplierAccountId;
+          delete normalizedProfile.supplierId;
+          delete normalizedProfile.supplierName;
+        } else if (normalizedProfile.supplierAccountId) {
+          // Validar vínculo directo con cuenta de proveedor
+          const linked = findLinkedSupplierAccount(normalizedProfile, allSuppliers);
+          if (linked) {
+            normalizedProfile = {
+              ...normalizedProfile,
+              supplierId: linked.supplier.id,
+              supplierName: linked.supplier.name,
+              supplierAccountId: linked.account.id,
+              expirationDate:
+                linked.account.expirationDate || normalizedProfile.expirationDate,
+              browser: normalizedProfile.browser || linked.account.browser,
+            };
+          } else {
+            delete normalizedProfile.supplierAccountId;
+            delete normalizedProfile.supplierId;
+            delete normalizedProfile.supplierName;
+          }
+        } else if (normalizedProfile.supplierId !== "") {
+          // Intentar autovincular si coincide en correo + familia de plataforma
+          const autoMatch = findLinkedSupplierAccount(
+            normalizedProfile,
+            allSuppliers,
+          );
+          if (autoMatch) {
+            normalizedProfile = {
+              ...normalizedProfile,
+              supplierId: autoMatch.supplier.id,
+              supplierName: autoMatch.supplier.name,
+              supplierAccountId: autoMatch.account.id,
+              expirationDate:
+                autoMatch.account.expirationDate || normalizedProfile.expirationDate,
+              browser: normalizedProfile.browser || autoMatch.account.browser,
+            };
+          }
+        }
 
         set((state) => {
-          const idx = state.freeProfiles.findIndex((p) => p?.id === profile.id);
+          const idx = state.freeProfiles.findIndex(
+            (p) => p?.id === normalizedProfile.id,
+          );
           if (idx >= 0) {
             const newProfiles = [...state.freeProfiles];
-            newProfiles[idx] = profile;
+            newProfiles[idx] = normalizedProfile;
             return { freeProfiles: newProfiles };
           }
-          return { freeProfiles: [profile, ...state.freeProfiles] };
+          return { freeProfiles: [normalizedProfile, ...state.freeProfiles] };
         });
 
-        const profileToPersist = await encryptFreeProfile(profile, vaultKey);
+        const profileToPersist = await encryptFreeProfile(
+          normalizedProfile,
+          vaultKey,
+        );
 
         const success = await saveUserDocument(
           uid,
@@ -1071,6 +1204,119 @@ export const useDataStore = create<DataState>((set, get) => {
           set({ freeProfiles: previousProfiles });
         }
         return success;
+      }),
+
+    syncFreeProfilesFromSuppliers: async () =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid) return { created: 0, updated: 0, removed: 0, linked: 0 };
+
+        const vaultKey = getVaultKey();
+        const { suppliers, clients, freeProfiles } = get();
+
+        let created = 0;
+        let updated = 0;
+        let removed = 0;
+        let linked = 0;
+
+        let nextProfiles = [...freeProfiles];
+        const toSave: FreeProfile[] = [];
+        const toDeleteIds: string[] = [];
+
+        for (const sup of suppliers) {
+          if (!sup) continue;
+          for (const acc of sup.accounts || []) {
+            const report = getAccountOccupancyReport(
+              acc,
+              sup,
+              clients,
+              nextProfiles,
+            );
+            const matched = report.matchedFreeProfiles;
+
+            if (matched.length > 0) {
+              const primary = matched[0];
+              const wasUnlinked = !primary.supplierAccountId;
+
+              if (report.availableSlots <= 0) {
+                // La cuenta está llena o sobrevendida: retirar perfiles libres vinculados para evitar sobreventa
+                for (const fp of matched) {
+                  toDeleteIds.push(fp.id);
+                  nextProfiles = nextProfiles.filter((p) => p.id !== fp.id);
+                  removed++;
+                }
+                continue;
+              }
+
+              const syncedPrimary: FreeProfile = {
+                ...primary,
+                quantity: report.availableSlots,
+                email: acc.email,
+                password: acc.password || primary.password,
+                browser: acc.browser || primary.browser,
+                supplierId: sup.id,
+                supplierName: sup.name,
+                supplierAccountId: acc.id,
+                expirationDate: acc.expirationDate || primary.expirationDate,
+              };
+
+              const changed =
+                primary.quantity !== syncedPrimary.quantity ||
+                primary.email !== syncedPrimary.email ||
+                primary.password !== syncedPrimary.password ||
+                primary.browser !== syncedPrimary.browser ||
+                primary.supplierId !== syncedPrimary.supplierId ||
+                primary.supplierName !== syncedPrimary.supplierName ||
+                primary.supplierAccountId !== syncedPrimary.supplierAccountId ||
+                primary.expirationDate !== syncedPrimary.expirationDate;
+
+              if (changed) {
+                nextProfiles = nextProfiles.map((p) =>
+                  p.id === syncedPrimary.id ? syncedPrimary : p,
+                );
+                toSave.push(syncedPrimary);
+                updated++;
+                if (wasUnlinked) linked++;
+              }
+            } else if (acc.status !== "expired" && report.availableSlots > 0) {
+              // Crear perfil libre vinculado automáticamente con los cupos disponibles reales
+              const newFp: FreeProfile = {
+                id: `fp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                serviceName: acc.serviceName,
+                quantity: report.availableSlots,
+                email: acc.email,
+                password: acc.password,
+                browser: acc.browser || "Google Chrome",
+                notes: acc.notes || "",
+                supplierId: sup.id,
+                supplierName: sup.name,
+                supplierAccountId: acc.id,
+                expirationDate: acc.expirationDate,
+              };
+              nextProfiles = [newFp, ...nextProfiles];
+              toSave.push(newFp);
+              created++;
+            }
+          }
+        }
+
+        if (toSave.length === 0 && toDeleteIds.length === 0) {
+          return { created: 0, updated: 0, removed: 0, linked: 0 };
+        }
+
+        set({ freeProfiles: nextProfiles });
+
+        await Promise.all([
+          ...toSave.map(async (fp) => {
+            const encrypted = await encryptFreeProfile(fp, vaultKey);
+            await saveUserDocument(uid, COLLECTIONS.FREE_PROFILES, encrypted);
+          }),
+          ...toDeleteIds.map((id) =>
+            deleteUserDocument(uid, COLLECTIONS.FREE_PROFILES, id),
+          ),
+        ]);
+
+        return { created, updated, removed, linked };
       }),
 
     deleteFreeProfile: async (profileId) =>
@@ -1318,12 +1564,28 @@ export const useDataStore = create<DataState>((set, get) => {
         return true;
       }),
 
-    assignFreeProfileToClient: async (profile: FreeProfile, clientId: string) =>
+    assignFreeProfileToClient: async (
+      profile: FreeProfile,
+      clientId: string,
+      options?: {
+        cutDate?: string;
+        price?: number;
+        profileName?: string;
+        pin?: string;
+      },
+    ) =>
       withSync(async () => {
         const uid = useAuthStore.getState().user?.uid;
         if (!uid || !profile || !clientId) return false;
 
         const vaultKey = getVaultKey();
+        const linkedMeta = findLinkedSupplierAccount(profile, get().suppliers);
+        const resolvedSupplierName =
+          profile.supplierName || linkedMeta?.supplier.name || "";
+        const encryptedPin = options?.pin?.trim()
+          ? (await encryptField(options.pin.trim(), vaultKey)) || ""
+          : "";
+
         const clientDocRef = doc(
           db,
           "users",
@@ -1375,15 +1637,15 @@ export const useDataStore = create<DataState>((set, get) => {
                 clientName: currentClient.name,
                 serviceName: currentProfile.serviceName,
                 hireDate: new Date().toISOString().split("T")[0],
-                cutDate: "",
+                cutDate: options?.cutDate?.trim() || "",
                 email: currentProfile.email,
                 password: currentProfile.password, // ya viene cifrado (o en claro si no hay vault)
-                profileName: "",
-                pin: "",
+                profileName: options?.profileName?.trim() || "",
+                pin: encryptedPin,
                 status: "active",
-                supplierName: currentProfile.supplierName || "",
+                supplierName: currentProfile.supplierName || resolvedSupplierName,
                 notes: currentProfile.notes || "",
-                price: 0,
+                price: typeof options?.price === "number" ? options.price : 0,
                 isFromFreeProfile: true,
                 freeProfileId: profile.id,
                 freeProfileSnapshot: {
@@ -1392,7 +1654,7 @@ export const useDataStore = create<DataState>((set, get) => {
                   email: currentProfile.email,
                   password: currentProfile.password,
                   browser: currentProfile.browser || "Google Chrome",
-                  supplierName: currentProfile.supplierName || "",
+                  supplierName: currentProfile.supplierName || resolvedSupplierName,
                   notes: currentProfile.notes || "",
                 },
               };

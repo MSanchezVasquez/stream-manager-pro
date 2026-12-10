@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { PlatformSelect } from "../common/PlatformSelect";
 import { CustomSelect } from "../common/CustomSelect";
 import { useDataStore } from "../../store/dataStore";
@@ -6,7 +6,14 @@ import {
   getPlatformConfig,
   getPlatformBadgeProps,
   getPlatformDisplayName,
+  getDaysRemaining,
 } from "../../utils/platformHelpers";
+import {
+  findLinkedSupplierAccount,
+  getAccountOccupancyReport,
+  getPlatformFamily,
+  AccountOccupancyReport,
+} from "../../utils/supplierOccupancyHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
 import { CircularSpinner } from "../common/LoadingSpinners";
 import {
@@ -27,19 +34,42 @@ import {
   EyeOff,
   Truck,
   Calendar,
+  Link2,
+  Unlink,
+  RefreshCw,
+  AlertTriangle,
+  Users,
 } from "lucide-react";
-import { FreeProfile, StreamingPlatform } from "../../types";
+import {
+  FreeProfile,
+  StreamingPlatform,
+  Supplier,
+  SupplierAccount,
+} from "../../types";
 import { AssignProfileModal } from "./AssignProfileModal";
 import { AddFromSupplierModal } from "./AddFromSupplierModal";
 import { useTranslation } from "../../utils/translations";
 
+interface ResolvedLinkInfo {
+  supplier: Supplier;
+  account: SupplierAccount;
+  report: AccountOccupancyReport;
+}
+
 export const FreeProfilesList: React.FC = () => {
-  const { freeProfiles, suppliers, saveFreeProfile, deleteFreeProfile } =
-    useDataStore();
+  const {
+    freeProfiles,
+    suppliers,
+    clients,
+    saveFreeProfile,
+    deleteFreeProfile,
+    syncFreeProfilesFromSuppliers,
+  } = useDataStore();
   const { t, resolvedLanguage } = useTranslation();
   const isEn = resolvedLanguage === "en";
 
   const [search, setSearch] = useState("");
+  const [supplierFilter, setSupplierFilter] = useState<string>("all");
   const [selectedProfileForAssign, setSelectedProfileForAssign] =
     useState<FreeProfile | null>(null);
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>(
@@ -47,47 +77,19 @@ export const FreeProfilesList: React.FC = () => {
   );
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  // Edit quantity modal state
-  const [profileToEditQuantity, setProfileToEditQuantity] =
-    useState<FreeProfile | null>(null);
+  // Sync state
+  const [isSyncingSuppliers, setIsSyncingSuppliers] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  // Edit & Link modal state
+  const [profileToEdit, setProfileToEdit] = useState<FreeProfile | null>(null);
   const [editQuantityValue, setEditQuantityValue] = useState<number>(1);
-  const [isSavingQuantity, setIsSavingQuantity] = useState(false);
-
-  const openEditQuantityModal = (prof: FreeProfile) => {
-    setProfileToEditQuantity(prof);
-    setEditQuantityValue(prof.quantity || 1);
-  };
-
-  const handleSaveQuantityModal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profileToEditQuantity) return;
-    const finalQty = Math.max(1, Math.floor(Number(editQuantityValue) || 1));
-    setIsSavingQuantity(true);
-    try {
-      await saveFreeProfile({
-        ...profileToEditQuantity,
-        quantity: finalQty,
-      });
-      setProfileToEditQuantity(null);
-    } finally {
-      setIsSavingQuantity(false);
-    }
-  };
-
-  const handleQuickQuantityChange = async (
-    prof: FreeProfile,
-    delta: number,
-    e?: React.MouseEvent,
-  ) => {
-    e?.stopPropagation();
-    const current = prof.quantity || 1;
-    const next = Math.max(1, current + delta);
-    if (next === current) return;
-    await saveFreeProfile({
-      ...prof,
-      quantity: next,
-    });
-  };
+  const [editEmail, setEditEmail] = useState<string>("");
+  const [editPassword, setEditPassword] = useState<string>("");
+  const [editBrowser, setEditBrowser] = useState<string>("");
+  const [editSupplierAccountId, setEditSupplierAccountId] =
+    useState<string>("");
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Profile deletion modal
   const [profileToDelete, setProfileToDelete] = useState<FreeProfile | null>(
@@ -114,15 +116,211 @@ export const FreeProfilesList: React.FC = () => {
     expirationDate?: string;
   } | null>(null);
 
-  const allSupplierAccounts = React.useMemo(() => {
+  const allSupplierAccounts = useMemo(() => {
     return suppliers.flatMap((s) =>
       (s.accounts || []).map((a) => ({
         ...a,
         supplierId: s.id,
         supplierName: s.name,
+        report: getAccountOccupancyReport(a, s, clients, freeProfiles),
       })),
     );
-  }, [suppliers]);
+  }, [suppliers, clients, freeProfiles]);
+
+  // Live resolution map: freeProfile.id -> ResolvedLinkInfo | null
+  const linkInfoByProfileId = useMemo(() => {
+    const map = new Map<string, ResolvedLinkInfo | null>();
+    for (const prof of freeProfiles) {
+      const linked = findLinkedSupplierAccount(prof, suppliers);
+      if (!linked) {
+        map.set(prof.id, null);
+      } else {
+        const report = getAccountOccupancyReport(
+          linked.account,
+          linked.supplier,
+          clients,
+          freeProfiles,
+        );
+        map.set(prof.id, {
+          supplier: linked.supplier,
+          account: linked.account,
+          report,
+        });
+      }
+    }
+    return map;
+  }, [freeProfiles, suppliers, clients]);
+
+  const linkStats = useMemo(() => {
+    let linkedCount = 0;
+    let unlinkedCount = 0;
+    let mismatchCount = 0;
+    for (const prof of freeProfiles) {
+      const info = linkInfoByProfileId.get(prof.id);
+      if (info) {
+        linkedCount++;
+        if (prof.quantity > info.report.availableSlots) {
+          mismatchCount++;
+        }
+      } else {
+        unlinkedCount++;
+      }
+    }
+    return { linkedCount, unlinkedCount, mismatchCount };
+  }, [freeProfiles, linkInfoByProfileId]);
+
+  // Auto-detect matching supplier account when adding manually
+  const autoDetectedSupplierForNew = useMemo(() => {
+    if (selectedSupplierMeta?.supplierAccountId) return null;
+    const emailNorm = newEmail.trim().toLowerCase();
+    if (!emailNorm) return null;
+    const targetFamily = getPlatformFamily(newService);
+    return (
+      allSupplierAccounts.find(
+        (acc) =>
+          acc.email.trim().toLowerCase() === emailNorm &&
+          getPlatformFamily(acc.serviceName) === targetFamily,
+      ) || null
+    );
+  }, [
+    allSupplierAccounts,
+    newEmail,
+    newService,
+    selectedSupplierMeta?.supplierAccountId,
+  ]);
+
+  const openEditModal = (prof: FreeProfile) => {
+    const resolved = linkInfoByProfileId.get(prof.id);
+    setProfileToEdit(prof);
+    setEditQuantityValue(prof.quantity || 1);
+    setEditEmail(prof.email || "");
+    setEditPassword(prof.password || "");
+    setEditBrowser(prof.browser || "Google Chrome");
+    setEditSupplierAccountId(
+      resolved?.account.id || prof.supplierAccountId || "",
+    );
+  };
+
+  const handleEditSupplierSelect = (accId: string) => {
+    setEditSupplierAccountId(accId);
+    if (!accId) return;
+    const acc = allSupplierAccounts.find((a) => a.id === accId);
+    if (!acc) return;
+    setEditEmail(acc.email);
+    setEditPassword(acc.password || editPassword);
+    if (acc.browser) setEditBrowser(acc.browser);
+    if (acc.report.availableSlots > 0) {
+      setEditQuantityValue(acc.report.availableSlots);
+    }
+  };
+
+  const handleSaveEditModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileToEdit) return;
+    const finalQty = Math.max(1, Math.floor(Number(editQuantityValue) || 1));
+    setIsSavingEdit(true);
+    try {
+      const selectedAcc = editSupplierAccountId
+        ? allSupplierAccounts.find((a) => a.id === editSupplierAccountId)
+        : undefined;
+
+      const updated: FreeProfile = {
+        ...profileToEdit,
+        quantity: finalQty,
+        email: editEmail.trim(),
+        password: editPassword,
+        browser: editBrowser.trim() || "Google Chrome",
+        supplierId: selectedAcc ? selectedAcc.supplierId : "",
+        supplierName: selectedAcc ? selectedAcc.supplierName : "",
+        supplierAccountId: selectedAcc ? selectedAcc.id : "",
+        expirationDate: selectedAcc
+          ? selectedAcc.expirationDate || profileToEdit.expirationDate
+          : profileToEdit.expirationDate,
+      };
+
+      await saveFreeProfile(updated);
+      setProfileToEdit(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleQuickQuantityChange = async (
+    prof: FreeProfile,
+    delta: number,
+    e?: React.MouseEvent,
+  ) => {
+    e?.stopPropagation();
+    const current = prof.quantity || 1;
+    const next = Math.max(1, current + delta);
+    if (next === current) return;
+    await saveFreeProfile({
+      ...prof,
+      quantity: next,
+    });
+  };
+
+  const handleQuickAdjustToRealSlots = async (
+    prof: FreeProfile,
+    realSlots: number,
+  ) => {
+    if (realSlots <= 0) {
+      setProfileToDelete(prof);
+      return;
+    }
+    await saveFreeProfile({
+      ...prof,
+      quantity: realSlots,
+    });
+  };
+
+  const handleSyncWithSuppliers = async () => {
+    setIsSyncingSuppliers(true);
+    setSyncMessage(null);
+    try {
+      const res = await syncFreeProfilesFromSuppliers();
+      const totalChanges = res.created + res.updated + res.removed;
+      if (totalChanges === 0) {
+        setSyncMessage(
+          isEn
+            ? "Everything is already synchronized with your supplier accounts."
+            : "Todo ya está sincronizado con tus cuentas de proveedores.",
+        );
+      } else {
+        const parts: string[] = [];
+        if (res.created > 0) {
+          parts.push(
+            isEn ? `${res.created} added` : `${res.created} creado(s)`,
+          );
+        }
+        if (res.updated > 0) {
+          parts.push(
+            isEn ? `${res.updated} updated` : `${res.updated} actualizado(s)`,
+          );
+        }
+        if (res.linked > 0) {
+          parts.push(
+            isEn ? `${res.linked} linked` : `${res.linked} vinculado(s)`,
+          );
+        }
+        if (res.removed > 0) {
+          parts.push(
+            isEn
+              ? `${res.removed} full account(s) cleared`
+              : `${res.removed} lleno(s) retirado(s)`,
+          );
+        }
+        setSyncMessage(
+          isEn
+            ? `Synced with suppliers: ${parts.join(" · ")}`
+            : `Sincronizado con proveedores: ${parts.join(" · ")}`,
+        );
+      }
+      setTimeout(() => setSyncMessage(null), 5000);
+    } finally {
+      setIsSyncingSuppliers(false);
+    }
+  };
 
   const togglePassword = (id: string) => {
     setShowPasswords((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -134,17 +332,26 @@ export const FreeProfilesList: React.FC = () => {
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const confirmDeleteProfile = () => {
+  const confirmDeleteProfile = async () => {
     if (!profileToDelete) return;
     const targetId = profileToDelete.id;
-    setProfileToDelete(null);
-    deleteFreeProfile(targetId);
+    setIsDeleting(true);
+    try {
+      await deleteFreeProfile(targetId);
+      setProfileToDelete(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleAddProfile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail || !newPassword) {
-      alert("Por favor complete correo y contraseña");
+      alert(
+        isEn
+          ? "Please complete email and password"
+          : "Por favor complete correo y contraseña",
+      );
       return;
     }
 
@@ -152,7 +359,7 @@ export const FreeProfilesList: React.FC = () => {
       id: `fp-${Date.now()}`,
       serviceName: newService,
       quantity: newQuantity,
-      email: newEmail,
+      email: newEmail.trim(),
       password: newPassword,
       browser: newBrowser,
       supplierId: selectedSupplierMeta?.supplierId,
@@ -169,71 +376,206 @@ export const FreeProfilesList: React.FC = () => {
     saveFreeProfile(newProf).then((success) => {
       if (!success) {
         alert(
-          "No se pudo guardar el perfil libre. Verifica tu conexión e inténtalo de nuevo.",
+          isEn
+            ? "Could not save free profile. Check your connection and try again."
+            : "No se pudo guardar el perfil libre. Verifica tu conexión e inténtalo de nuevo.",
         );
       }
     });
   };
 
-  const filteredProfiles = freeProfiles.filter((p) => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      p.serviceName.toLowerCase().includes(q) ||
-      p.email.toLowerCase().includes(q) ||
-      (p.browser && p.browser.toLowerCase().includes(q))
-    );
-  });
+  const filteredProfiles = useMemo(() => {
+    return freeProfiles.filter((p) => {
+      const resolved = linkInfoByProfileId.get(p.id);
+      if (supplierFilter === "unlinked" && resolved) return false;
+      if (
+        supplierFilter !== "all" &&
+        supplierFilter !== "unlinked" &&
+        resolved?.supplier.id !== supplierFilter &&
+        p.supplierId !== supplierFilter
+      ) {
+        return false;
+      }
+
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        p.serviceName.toLowerCase().includes(q) ||
+        p.email.toLowerCase().includes(q) ||
+        (p.browser && p.browser.toLowerCase().includes(q)) ||
+        (p.supplierName && p.supplierName.toLowerCase().includes(q)) ||
+        (resolved?.supplier.name &&
+          resolved.supplier.name.toLowerCase().includes(q))
+      );
+    });
+  }, [freeProfiles, linkInfoByProfileId, supplierFilter, search]);
+
+  const selectedEditAccount = useMemo(
+    () =>
+      editSupplierAccountId
+        ? allSupplierAccounts.find((a) => a.id === editSupplierAccountId) ||
+          null
+        : null,
+    [allSupplierAccounts, editSupplierAccountId],
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header Controls */}
-      <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#1F1F23] shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
-            <Sparkles className="w-5 h-5" />
+      <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#1F1F23] shadow-sm space-y-3.5">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-[#E4E4E7] truncate">
+                {t("profiles.title")}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-[#94949E] truncate">
+                {t("profiles.subtitle")}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-[#E4E4E7] truncate">
-              {t("profiles.title")}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-[#94949E] truncate">
-              {t("profiles.subtitle")}
-            </p>
+
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <div className="relative flex-1 min-w-[150px] sm:w-52">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#94949E]" />
+              <input
+                type="text"
+                placeholder={
+                  isEn
+                    ? "Search email, platform, supplier..."
+                    : "Buscar correo, plataforma, proveedor..."
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            {suppliers.length > 0 && (
+              <div className="min-w-[160px]">
+                <CustomSelect
+                  value={supplierFilter}
+                  onChange={setSupplierFilter}
+                  size="sm"
+                  options={[
+                    {
+                      value: "all",
+                      label: isEn ? "All suppliers" : "Todos los proveedores",
+                      icon: <Truck className="w-3.5 h-3.5 text-slate-400" />,
+                    },
+                    {
+                      value: "unlinked",
+                      label: isEn
+                        ? `Unlinked (${linkStats.unlinkedCount})`
+                        : `Sin vincular (${linkStats.unlinkedCount})`,
+                      icon: <Unlink className="w-3.5 h-3.5 text-amber-500" />,
+                    },
+                    ...suppliers.map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                      icon: (
+                        <Truck className="w-3.5 h-3.5 text-[#8a8a08] dark:text-[#dada28]" />
+                      ),
+                    })),
+                  ]}
+                />
+              </div>
+            )}
+
+            {allSupplierAccounts.length > 0 && (
+              <button
+                type="button"
+                onClick={handleSyncWithSuppliers}
+                disabled={isSyncingSuppliers}
+                title={
+                  isEn
+                    ? "Sync free slots and credentials from supplier accounts"
+                    : "Sincronizar cupos libres y credenciales desde tus cuentas de proveedores"
+                }
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all shrink-0 cursor-pointer"
+              >
+                {isSyncingSuppliers ? (
+                  <CircularSpinner size={14} className="text-white" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="whitespace-nowrap">
+                  {isEn ? "Sync with Suppliers" : "Sincronizar Proveedores"}
+                </span>
+              </button>
+            )}
+
+            <button
+              onClick={() => setIsImportFromSupplierModalOpen(true)}
+              className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-purple-600/20 transition-all shrink-0 cursor-pointer"
+            >
+              <Truck className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">
+                {t("profiles.addFromSupplier")}
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                setSelectedSupplierMeta(null);
+                setNewQuantity(1);
+                setIsNewProfileModalOpen(true);
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-amber-600/20 transition-all shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{t("profiles.add")}</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap min-w-0">
-          <div className="relative flex-1 min-w-[140px] sm:w-56">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#94949E]" />
-            <input
-              type="text"
-              placeholder={t("profiles.search")}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#1A1A1E] text-slate-900 dark:text-[#E4E4E7] focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
+        {/* Supplier Linkage Summary Bar */}
+        {(freeProfiles.length > 0 || syncMessage) && (
+          <div className="pt-3 border-t border-slate-100 dark:border-[#1F1F23] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 font-semibold">
+                <Link2 className="w-3 h-3" />
+                {isEn
+                  ? `${linkStats.linkedCount} linked to supplier`
+                  : `${linkStats.linkedCount} vinculado(s) a proveedor`}
+              </span>
+              {linkStats.unlinkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSupplierFilter((prev) =>
+                      prev === "unlinked" ? "all" : "unlinked",
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 font-semibold transition-colors cursor-pointer"
+                >
+                  <Unlink className="w-3 h-3" />
+                  {isEn
+                    ? `${linkStats.unlinkedCount} unlinked`
+                    : `${linkStats.unlinkedCount} sin vincular`}
+                </button>
+              )}
+              {linkStats.mismatchCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-semibold">
+                  <AlertTriangle className="w-3 h-3" />
+                  {isEn
+                    ? `${linkStats.mismatchCount} exceed supplier capacity`
+                    : `${linkStats.mismatchCount} supera(n) cupos del proveedor`}
+                </span>
+              )}
+            </div>
+
+            {syncMessage && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-semibold animate-fade-in">
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>{syncMessage}</span>
+              </div>
+            )}
           </div>
-
-          <button
-            onClick={() => setIsImportFromSupplierModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-purple-600/20 transition-all shrink-0 cursor-pointer"
-          >
-            <Truck className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">{t("profiles.addFromSupplier")}</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setSelectedSupplierMeta(null);
-              setIsNewProfileModalOpen(true);
-            }}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md shadow-amber-600/20 transition-all shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">{t("profiles.add")}</span>
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Grid */}
@@ -250,11 +592,24 @@ export const FreeProfilesList: React.FC = () => {
             const platConfig = getPlatformConfig(prof.serviceName);
             const badgeProps = getPlatformBadgeProps(platConfig);
             const isPassVisible = !!showPasswords[prof.id];
+            const linkedInfo = linkInfoByProfileId.get(prof.id) || null;
+            const liveExpiration =
+              linkedInfo?.account.expirationDate || prof.expirationDate;
+            const expDays = liveExpiration
+              ? getDaysRemaining(liveExpiration)
+              : null;
+            const isExpired = expDays !== null && expDays < 0;
+            const isStockOverRealSlots =
+              linkedInfo && prof.quantity > linkedInfo.report.availableSlots;
 
             return (
               <div
                 key={prof.id}
-                className="p-4 rounded-xl border border-slate-200 dark:border-[#1F1F23] bg-white dark:bg-[#141418] shadow-sm hover:border-[#2D2D33] transition-all space-y-3 relative group min-w-0 overflow-hidden"
+                className={`p-4 rounded-xl border bg-white dark:bg-[#141418] shadow-sm transition-all space-y-3 relative group min-w-0 overflow-hidden ${
+                  isStockOverRealSlots
+                    ? "border-rose-300 dark:border-rose-500/40 hover:border-rose-400"
+                    : "border-slate-200 dark:border-[#1F1F23] hover:border-[#2D2D33]"
+                }`}
               >
                 {/* Platform Badge & Quantity Stepper */}
                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -267,7 +622,9 @@ export const FreeProfilesList: React.FC = () => {
                         platform={prof.serviceName}
                         className="w-3.5 h-3.5 shrink-0"
                       />
-                      <span className="truncate">{getPlatformDisplayName(prof.serviceName)}</span>
+                      <span className="truncate">
+                        {getPlatformDisplayName(prof.serviceName)}
+                      </span>
                     </span>
                   </div>
 
@@ -278,18 +635,26 @@ export const FreeProfilesList: React.FC = () => {
                       onClick={(e) => handleQuickQuantityChange(prof, -1, e)}
                       disabled={prof.quantity <= 1}
                       className="w-5 h-5 flex items-center justify-center rounded text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                      title={isEn ? "Decrease quantity by 1" : "Restar 1 perfil libre"}
+                      title={
+                        isEn ? "Decrease quantity by 1" : "Restar 1 perfil libre"
+                      }
                     >
                       <Minus className="w-3 h-3" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => openEditQuantityModal(prof)}
+                      onClick={() => openEditModal(prof)}
                       className="px-1.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer font-cascadia"
-                      title={isEn ? "Click to edit quantity" : "Clic para editar cantidad"}
+                      title={
+                        isEn
+                          ? "Click to edit & link supplier account"
+                          : "Clic para editar y vincular cuenta de proveedor"
+                      }
                     >
-                      <span className="whitespace-nowrap">{t("profiles.available", { count: prof.quantity })}</span>
+                      <span className="whitespace-nowrap">
+                        {t("profiles.available", { count: prof.quantity })}
+                      </span>
                       <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
                     </button>
 
@@ -297,7 +662,9 @@ export const FreeProfilesList: React.FC = () => {
                       type="button"
                       onClick={(e) => handleQuickQuantityChange(prof, 1, e)}
                       className="w-5 h-5 flex items-center justify-center rounded text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer"
-                      title={isEn ? "Increase quantity by 1" : "Sumar 1 perfil libre"}
+                      title={
+                        isEn ? "Increase quantity by 1" : "Sumar 1 perfil libre"
+                      }
                     >
                       <Plus className="w-3 h-3" />
                     </button>
@@ -345,7 +712,15 @@ export const FreeProfilesList: React.FC = () => {
                     <button
                       onClick={() => togglePassword(prof.id)}
                       className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer transition-colors"
-                      title={isPassVisible ? (isEn ? "Hide password" : "Ocultar contraseña") : (isEn ? "Show password" : "Ver contraseña")}
+                      title={
+                        isPassVisible
+                          ? isEn
+                            ? "Hide password"
+                            : "Ocultar contraseña"
+                          : isEn
+                            ? "Show password"
+                            : "Ver contraseña"
+                      }
                     >
                       {isPassVisible ? (
                         <EyeOff className="w-3.5 h-3.5" />
@@ -382,27 +757,131 @@ export const FreeProfilesList: React.FC = () => {
                   </div>
                 )}
 
-                {/* Supplier & Expiration */}
-                {(prof.supplierName || prof.expirationDate) && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 flex-wrap gap-1.5 pt-0.5 min-w-0">
-                    {prof.supplierName && (
+                {/* Linked Supplier Status & Live Occupancy */}
+                {linkedInfo ? (
+                  <div className="p-2.5 rounded-lg bg-slate-50/90 dark:bg-[#101015] border border-slate-200/80 dark:border-[#24242C] space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
                       <span
                         title={
-                          resolvedLanguage === "en"
-                            ? "Linked and automatically synchronized with supplier account"
-                            : "Vinculado y sincronizado automáticamente con cuenta del proveedor"
+                          isEn
+                            ? "Linked and synchronized with supplier account"
+                            : "Vinculado y sincronizado con cuenta del proveedor"
                         }
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#c9c918]/15 text-[#7a7a08] dark:text-[#dada28] border border-[#c9c918]/30 max-w-full min-w-0"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#c9c918]/15 text-[#7a7a08] dark:text-[#dada28] border border-[#c9c918]/30 max-w-full min-w-0"
                       >
+                        <Link2 className="w-2.5 h-2.5 shrink-0" />
                         <Truck className="w-2.5 h-2.5 shrink-0" />
-                        <span className="truncate max-w-[140px] sm:max-w-[180px]">{prof.supplierName}</span>
+                        <span className="truncate max-w-[135px]">
+                          {linkedInfo.supplier.name}
+                        </span>
                       </span>
+
+                      {liveExpiration && (
+                        <span
+                          className={`inline-flex items-center gap-1 font-cascadia text-[10px] shrink-0 ${
+                            isExpired
+                              ? "text-rose-600 dark:text-rose-400 font-bold"
+                              : "text-amber-600 dark:text-amber-400"
+                          }`}
+                        >
+                          <Calendar className="w-2.5 h-2.5 shrink-0" />
+                          <span>{liveExpiration}</span>
+                          {expDays !== null && (
+                            <span
+                              className={`px-1 rounded text-[9px] font-bold ${
+                                isExpired
+                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                  : expDays <= 5
+                                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              }`}
+                            >
+                              {isExpired
+                                ? isEn
+                                  ? "Expired"
+                                  : "Vencida"
+                                : `${expDays}d`}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400 font-medium">
+                        <Users className="w-3 h-3 text-indigo-500 shrink-0" />
+                        <span>
+                          {linkedInfo.report.occupiedCount}/
+                          {linkedInfo.report.capacity}{" "}
+                          {isEn ? "used" : "ocupados"}
+                        </span>
+                      </span>
+                      <span
+                        className={`font-bold ${
+                          linkedInfo.report.isOversold ||
+                          linkedInfo.report.availableSlots === 0
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-emerald-600 dark:text-emerald-400"
+                        }`}
+                      >
+                        {linkedInfo.report.availableSlots}{" "}
+                        {isEn ? "real slot(s) free" : "cupo(s) real(es)"}
+                      </span>
+                    </div>
+
+                    {isStockOverRealSlots && (
+                      <div className="pt-1 flex items-center justify-between gap-2 border-t border-rose-500/20 text-[10px] text-rose-600 dark:text-rose-400">
+                        <span className="inline-flex items-center gap-1 font-semibold truncate">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {linkedInfo.report.availableSlots === 0
+                              ? isEn
+                                ? "Supplier account full (0 free)"
+                                : "Cuenta llena (0 cupos reales)"
+                              : isEn
+                                ? `Stock (${prof.quantity}) > real (${linkedInfo.report.availableSlots})`
+                                : `Stock (${prof.quantity}) > real (${linkedInfo.report.availableSlots})`}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleQuickAdjustToRealSlots(
+                              prof,
+                              linkedInfo.report.availableSlots,
+                            )
+                          }
+                          className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 font-bold shrink-0 cursor-pointer"
+                        >
+                          {linkedInfo.report.availableSlots === 0
+                            ? isEn
+                              ? "Remove"
+                              : "Retirar"
+                            : isEn
+                              ? `Set ${linkedInfo.report.availableSlots}`
+                              : `Ajustar a ${linkedInfo.report.availableSlots}`}
+                        </button>
+                      </div>
                     )}
-                    {prof.expirationDate && (
-                      <span className="inline-flex items-center gap-1 font-cascadia text-[10px] text-amber-600 dark:text-amber-400 shrink-0 ml-auto">
-                        <Calendar className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                        <span>{prof.expirationDate}</span>
+                  </div>
+                ) : (
+                  <div className="px-2.5 py-2 rounded-lg bg-amber-500/5 border border-dashed border-amber-500/30 flex items-center justify-between gap-2 text-[10px]">
+                    <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-medium truncate">
+                      <Unlink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {isEn
+                          ? "Not linked to supplier account"
+                          : "Sin cuenta de proveedor vinculada"}
                       </span>
+                    </span>
+                    {allSupplierAccounts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(prof)}
+                        className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 font-bold shrink-0 cursor-pointer"
+                      >
+                        {isEn ? "Link" : "Vincular"}
+                      </button>
                     )}
                   </div>
                 )}
@@ -414,14 +893,20 @@ export const FreeProfilesList: React.FC = () => {
                     className="flex-1 min-w-0 py-1.5 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500 text-amber-600 dark:text-amber-400 hover:text-white border border-amber-500/20 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{t("profiles.assignToClient")}</span>
+                    <span className="truncate">
+                      {t("profiles.assignToClient")}
+                    </span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => openEditQuantityModal(prof)}
+                    onClick={() => openEditModal(prof)}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-amber-500 hover:bg-amber-500/10 transition-colors cursor-pointer shrink-0"
-                    title={isEn ? "Edit profile quantity" : "Editar cantidad de perfiles"}
+                    title={
+                      isEn
+                        ? "Edit & link supplier account"
+                        : "Editar y vincular proveedor"
+                    }
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
@@ -456,17 +941,17 @@ export const FreeProfilesList: React.FC = () => {
             className="fixed inset-0 bg-black/15 dark:bg-black/35 backdrop-brightness-[0.75] transition-all duration-300 animate-fade-in"
             onClick={() => setIsNewProfileModalOpen(false)}
           />
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#25252D] shadow-2xl p-6 relative z-10 animate-scale-in">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#25252D] shadow-2xl p-6 relative z-10 animate-scale-in max-h-[90vh] overflow-y-auto">
             <h3 className="font-bold text-lg text-slate-900 dark:text-[#E4E4E7] mb-4">
               {t("profiles.addNewTitle")}
             </h3>
 
             <form onSubmit={handleAddProfile} className="space-y-4">
-              {/* Optional Autofill from Supplier Account */}
+              {/* Optional Autofill & Link from Supplier Account */}
               {allSupplierAccounts.length > 0 && (
-                <div className="p-3 rounded-xl bg-[#c9c918]/10 dark:bg-[#c9c918]/10 border border-[#c9c918]/30 space-y-1.5">
+                <div className="p-3 rounded-xl bg-[#c9c918]/10 border border-[#c9c918]/30 space-y-1.5">
                   <label className="block text-[11px] font-semibold text-[#7a7a08] dark:text-[#dada28] flex items-center gap-1.5">
-                    <Truck className="w-3.5 h-3.5" />
+                    <Link2 className="w-3.5 h-3.5" />
                     <span>{t("profiles.importFromSupplierAccount")}</span>
                   </label>
                   <CustomSelect
@@ -476,12 +961,17 @@ export const FreeProfilesList: React.FC = () => {
                         setSelectedSupplierMeta(null);
                         return;
                       }
-                      const found = allSupplierAccounts.find((a) => a.id === accId);
+                      const found = allSupplierAccounts.find(
+                        (a) => a.id === accId,
+                      );
                       if (found) {
                         setNewService(found.serviceName);
                         setNewEmail(found.email);
                         setNewPassword(found.password);
                         setNewBrowser(found.browser || "Google Chrome");
+                        setNewQuantity(
+                          Math.max(1, found.report.availableSlots),
+                        );
                         setSelectedSupplierMeta({
                           supplierId: found.supplierId,
                           supplierName: found.supplierName,
@@ -492,14 +982,18 @@ export const FreeProfilesList: React.FC = () => {
                     }}
                     placeholder={t("profiles.selectSupplierAccount")}
                     searchable
-                    searchPlaceholder="Buscar cuenta..."
+                    searchPlaceholder={
+                      isEn ? "Search account..." : "Buscar cuenta..."
+                    }
                     icon={<Truck className="w-3.5 h-3.5 text-slate-400" />}
                     options={[
                       { value: "", label: t("profiles.selectSupplierAccount") },
                       ...allSupplierAccounts.map((a) => ({
                         value: a.id,
                         label: `${getPlatformDisplayName(a.serviceName)} - ${a.email}`,
-                        description: `Proveedor: ${a.supplierName}`,
+                        description: isEn
+                          ? `${a.supplierName} · ${a.report.occupiedCount}/${a.report.capacity} used · ${a.report.availableSlots} free`
+                          : `${a.supplierName} · ${a.report.occupiedCount}/${a.report.capacity} ocupados · ${a.report.availableSlots} libre(s)`,
                         icon: (
                           <PlatformIcon
                             platform={a.serviceName}
@@ -530,7 +1024,7 @@ export const FreeProfilesList: React.FC = () => {
                   onChange={(e) => {
                     const raw = e.target.value;
                     if (raw === "") {
-                      setNewQuantity("" as any);
+                      setNewQuantity("" as unknown as number);
                       return;
                     }
                     const val = parseInt(raw, 10);
@@ -539,7 +1033,10 @@ export const FreeProfilesList: React.FC = () => {
                     }
                   }}
                   onBlur={() => {
-                    if (!newQuantity || (typeof newQuantity === "number" && newQuantity < 1)) {
+                    if (
+                      !newQuantity ||
+                      (typeof newQuantity === "number" && newQuantity < 1)
+                    ) {
                       setNewQuantity(1);
                     }
                   }}
@@ -560,6 +1057,16 @@ export const FreeProfilesList: React.FC = () => {
                   placeholder="correo@ejemplo.com"
                   className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs font-mono"
                 />
+                {autoDetectedSupplierForNew && (
+                  <p className="mt-1 text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
+                    <Link2 className="w-3 h-3 shrink-0" />
+                    <span>
+                      {isEn
+                        ? `Matches supplier "${autoDetectedSupplierForNew.supplierName}" — will auto-link on save.`
+                        : `Coincide con proveedor "${autoDetectedSupplierForNew.supplierName}" — se vinculará al guardar.`}
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -609,17 +1116,17 @@ export const FreeProfilesList: React.FC = () => {
         </div>
       )}
 
-      {/* Edit Quantity Modal */}
-      {profileToEditQuantity && (
+      {/* Edit & Link Supplier Modal */}
+      {profileToEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
             className="fixed inset-0 bg-black/15 dark:bg-black/35 backdrop-brightness-[0.75] transition-all duration-300 animate-fade-in"
-            onClick={() => setProfileToEditQuantity(null)}
+            onClick={() => !isSavingEdit && setProfileToEdit(null)}
           />
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#25252D] shadow-2xl p-6 relative z-10 animate-scale-in">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#25252D] shadow-2xl p-6 relative z-10 animate-scale-in max-h-[90vh] overflow-y-auto">
             <button
               type="button"
-              onClick={() => setProfileToEditQuantity(null)}
+              onClick={() => setProfileToEdit(null)}
               className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-[#E4E4E7] hover:bg-slate-100 dark:hover:bg-[#1A1A1E] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -631,33 +1138,120 @@ export const FreeProfilesList: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-bold text-base text-slate-900 dark:text-[#E4E4E7]">
-                  {isEn ? "Edit Profile Quantity" : "Editar Cantidad de Perfiles"}
+                  {isEn
+                    ? "Edit & Link Free Profile"
+                    : "Editar y Vincular Perfil Libre"}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-[#94949E]">
-                  {getPlatformDisplayName(profileToEditQuantity.serviceName)}
+                  {getPlatformDisplayName(profileToEdit.serviceName)}
                 </p>
               </div>
             </div>
 
-            {/* Account pill */}
-            <div className="p-3 mb-4 rounded-xl bg-slate-50 dark:bg-[#181820] border border-slate-200/70 dark:border-[#25252D] flex items-center gap-2.5 min-w-0">
-              <PlatformIcon
-                platform={profileToEditQuantity.serviceName}
-                className="w-4 h-4 shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-mono font-medium text-slate-800 dark:text-slate-200 truncate" title={profileToEditQuantity.email}>
-                  {profileToEditQuantity.email}
-                </p>
-                {profileToEditQuantity.supplierName && (
-                  <p className="text-[10px] text-purple-600 dark:text-purple-400 truncate" title={profileToEditQuantity.supplierName}>
-                    {profileToEditQuantity.supplierName}
+            <form onSubmit={handleSaveEditModal} className="space-y-4">
+              {/* Supplier Account Linker */}
+              <div className="p-3 rounded-xl bg-[#c9c918]/10 border border-[#c9c918]/30 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-[#7a7a08] dark:text-[#dada28] flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>
+                      {isEn
+                        ? "Linked supplier account"
+                        : "Cuenta de proveedor vinculada"}
+                    </span>
+                  </label>
+                  {editSupplierAccountId && (
+                    <button
+                      type="button"
+                      onClick={() => setEditSupplierAccountId("")}
+                      className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      {isEn ? "Unlink" : "Desvincular"}
+                    </button>
+                  )}
+                </div>
+
+                {allSupplierAccounts.length > 0 ? (
+                  <CustomSelect
+                    value={editSupplierAccountId}
+                    onChange={handleEditSupplierSelect}
+                    placeholder={
+                      isEn
+                        ? "Select supplier account..."
+                        : "Seleccionar cuenta de proveedor..."
+                    }
+                    searchable
+                    searchPlaceholder={
+                      isEn ? "Search account..." : "Buscar cuenta..."
+                    }
+                    icon={<Truck className="w-3.5 h-3.5 text-slate-400" />}
+                    options={[
+                      {
+                        value: "",
+                        label: isEn
+                          ? "No linked supplier account"
+                          : "Sin cuenta vinculada",
+                      },
+                      ...allSupplierAccounts.map((a) => ({
+                        value: a.id,
+                        label: `${getPlatformDisplayName(a.serviceName)} - ${a.email}`,
+                        description: isEn
+                          ? `${a.supplierName} · ${a.report.occupiedCount}/${a.report.capacity} used · ${a.report.availableSlots} free`
+                          : `${a.supplierName} · ${a.report.occupiedCount}/${a.report.capacity} ocupados · ${a.report.availableSlots} libre(s)`,
+                        icon: (
+                          <PlatformIcon
+                            platform={a.serviceName}
+                            className="w-3.5 h-3.5 shrink-0"
+                          />
+                        ),
+                      })),
+                    ]}
+                  />
+                ) : (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {isEn
+                      ? "You have no supplier accounts registered yet."
+                      : "Aún no tienes cuentas de proveedores registradas."}
                   </p>
                 )}
-              </div>
-            </div>
 
-            <form onSubmit={handleSaveQuantityModal} className="space-y-4">
+                {selectedEditAccount && (
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-slate-600 dark:text-slate-300">
+                    <span>
+                      {isEn ? "Real occupancy:" : "Ocupación real:"}{" "}
+                      <strong>
+                        {selectedEditAccount.report.occupiedCount}/
+                        {selectedEditAccount.report.capacity}
+                      </strong>{" "}
+                      (
+                      <strong className="text-emerald-600 dark:text-emerald-400">
+                        {selectedEditAccount.report.availableSlots}{" "}
+                        {isEn ? "free" : "libre(s)"}
+                      </strong>
+                      )
+                    </span>
+                    {selectedEditAccount.report.availableSlots > 0 &&
+                      editQuantityValue !==
+                        selectedEditAccount.report.availableSlots && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditQuantityValue(
+                              selectedEditAccount.report.availableSlots,
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-bold cursor-pointer"
+                        >
+                          {isEn
+                            ? `Use ${selectedEditAccount.report.availableSlots}`
+                            : `Usar ${selectedEditAccount.report.availableSlots}`}
+                        </button>
+                      )}
+                  </div>
+                )}
+              </div>
+
+              {/* Quantity Stepper */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                   {isEn
@@ -665,7 +1259,6 @@ export const FreeProfilesList: React.FC = () => {
                     : "Cantidad de perfiles disponibles:"}
                 </label>
 
-                {/* Stepper with number input */}
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -688,7 +1281,6 @@ export const FreeProfilesList: React.FC = () => {
                       setEditQuantityValue(isNaN(val) ? 1 : Math.max(1, val));
                     }}
                     className="flex-1 p-2.5 text-center font-cascadia font-bold text-lg rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#0F0F12] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    autoFocus
                   />
 
                   <button
@@ -699,29 +1291,62 @@ export const FreeProfilesList: React.FC = () => {
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
-
-                <p className="text-[11px] text-slate-500 dark:text-[#94949E] mt-1.5 text-center">
-                  {isEn
-                    ? "Specifies how many profiles can be assigned from this account"
-                    : "Indica cuántos perfiles de esta cuenta tienes listos para asignar"}
-                </p>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              {/* Email & Password & Browser */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t("profiles.email")}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#0F0F12] text-slate-900 dark:text-white text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t("profiles.password")}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#0F0F12] text-slate-900 dark:text-white text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t("profiles.browser")}
+                  </label>
+                  <input
+                    type="text"
+                    value={editBrowser}
+                    onChange={(e) => setEditBrowser(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-[#2D2D33] bg-slate-50 dark:bg-[#0F0F12] text-slate-900 dark:text-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#22222A]">
                 <button
                   type="button"
-                  onClick={() => setProfileToEditQuantity(null)}
+                  onClick={() => setProfileToEdit(null)}
                   className="px-4 py-2 text-xs font-semibold rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A1A1E] transition-colors cursor-pointer"
                 >
                   {isEn ? "Cancel" : "Cancelar"}
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingQuantity}
+                  disabled={isSavingEdit}
                   className="px-5 py-2 text-xs font-semibold rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-md shadow-amber-500/20 transition-all cursor-pointer flex items-center gap-1.5"
                 >
-                  {isSavingQuantity && <CircularSpinner size={12} />}
-                  <span>{isEn ? "Save Quantity" : "Guardar Cantidad"}</span>
+                  {isSavingEdit && <CircularSpinner size={12} />}
+                  <span>{isEn ? "Save Changes" : "Guardar Cambios"}</span>
                 </button>
               </div>
             </form>
@@ -744,7 +1369,8 @@ export const FreeProfilesList: React.FC = () => {
               {t("profiles.deleteTitle")}
             </h3>
             <p className="text-xs text-center text-slate-500 dark:text-[#94949E] mb-6">
-              {t("profiles.deleteDesc")} ({profileToDelete.serviceName} - {profileToDelete.email})
+              {t("profiles.deleteDesc")} ({profileToDelete.serviceName} -{" "}
+              {profileToDelete.email})
             </p>
             <div className="flex items-center gap-3">
               <button

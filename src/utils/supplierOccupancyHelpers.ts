@@ -116,6 +116,32 @@ export function doesFreeProfileMatchAccount(
   return true;
 }
 
+export function findLinkedSupplierAccount(
+  fp: FreeProfile,
+  suppliers: Supplier[],
+): { supplier: Supplier; account: SupplierAccount } | null {
+  if (!fp || !Array.isArray(suppliers)) return null;
+
+  // 1. Direct ID match
+  if (fp.supplierAccountId) {
+    for (const sup of suppliers) {
+      const acc = (sup.accounts || []).find((a) => a.id === fp.supplierAccountId);
+      if (acc) return { supplier: sup, account: acc };
+    }
+  }
+
+  // 2. Fallback match by email + platform family
+  for (const sup of suppliers) {
+    for (const acc of sup.accounts || []) {
+      if (doesFreeProfileMatchAccount(fp, acc, sup)) {
+        return { supplier: sup, account: acc };
+      }
+    }
+  }
+
+  return null;
+}
+
 export function doesSubscriptionMatchAccount(
   sub: ClientSubscription,
   account: SupplierAccount,

@@ -482,8 +482,11 @@ export { ErrorOverlay, createHotContext, injectQuery, removeStyle, updateStyle }
     });
 
     const vitePromise = createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
       appType: "spa",
+    });
+    vitePromise.catch((err) => {
+      console.error("Vite dev server initialization error:", err);
     });
 
     app.use(async (req, res, next) => {

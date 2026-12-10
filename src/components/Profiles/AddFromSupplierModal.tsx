@@ -25,7 +25,12 @@ import {
   getPlatformDisplayName,
   getDaysRemaining,
 } from "../../utils/platformHelpers";
-import { FreeProfile, SupplierAccount, StreamingPlatform } from "../../types";
+import {
+  doesFreeProfileMatchAccount,
+  getAccountOccupancyReport,
+  AccountOccupancyReport,
+} from "../../utils/supplierOccupancyHelpers";
+import { FreeProfile, Supplier, SupplierAccount, StreamingPlatform } from "../../types";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
 
@@ -38,18 +43,8 @@ interface AddFromSupplierModalProps {
 interface SupplierAccountWithMeta extends SupplierAccount {
   supplierId: string;
   supplierName: string;
-}
-
-// Recommended default profile capacity per platform
-function getDefaultProfilesForPlatform(platform: string): number {
-  const p = (platform || "").toLowerCase();
-  if (p.includes("netflix")) return 5;
-  if (p.includes("prime")) return 6;
-  if (p.includes("disney")) return 4;
-  if (p.includes("hbo") || p.includes("max")) return 5;
-  if (p.includes("paramount")) return 3;
-  if (p.includes("crunchyroll")) return 4;
-  return 1;
+  supplier: Supplier;
+  report: AccountOccupancyReport;
 }
 
 export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
@@ -58,7 +53,7 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
   initialAccountId,
 }) => {
   useBodyScrollLock(isOpen);
-  const { suppliers, freeProfiles, saveFreeProfile } = useDataStore();
+  const { suppliers, clients, freeProfiles, saveFreeProfile } = useDataStore();
   const { t, resolvedLanguage } = useTranslation();
 
   const [search, setSearch] = useState("");
@@ -91,7 +86,7 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
     return () => window.removeEventListener("keydown", handleKey);
   }, [isOpen, onClose]);
 
-  // Extract and flatten all supplier accounts
+  // Extract and flatten all supplier accounts with live occupancy reports
   const allAccounts: SupplierAccountWithMeta[] = useMemo(() => {
     const list: SupplierAccountWithMeta[] = [];
     suppliers.forEach((s) => {
@@ -100,18 +95,24 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
           ...acc,
           supplierId: s.id,
           supplierName: s.name,
+          supplier: s,
+          report: getAccountOccupancyReport(acc, s, clients, freeProfiles),
         });
       });
     });
     return list;
-  }, [suppliers]);
+  }, [suppliers, clients, freeProfiles]);
 
-  // Initialize quantities when modal opens or accounts change
+  // Initialize quantities from real remaining slots when modal opens
   useEffect(() => {
     if (!isOpen) return;
     const initQty: Record<string, number> = {};
     allAccounts.forEach((acc) => {
-      initQty[acc.id] = getDefaultProfilesForPlatform(acc.serviceName);
+      const unpublishedSlots = Math.max(
+        1,
+        acc.report.availableSlots - acc.report.freeProfilesStock,
+      );
+      initQty[acc.id] = unpublishedSlots;
     });
     setQuantities(initQty);
     setQuantityInputs({});
@@ -200,15 +201,13 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
     setLoadingMap((prev) => ({ ...prev, [acc.id]: true }));
 
     try {
-      // Check if an existing FreeProfile with the exact same platform and email already exists
-      const existingMatch = freeProfiles.find(
-        (fp) =>
-          fp.serviceName === acc.serviceName &&
-          fp.email.toLowerCase().trim() === acc.email.toLowerCase().trim(),
+      // Check if an existing FreeProfile linked/matched to this supplier account already exists
+      const existingMatch = freeProfiles.find((fp) =>
+        doesFreeProfileMatchAccount(fp, acc, acc.supplier),
       );
 
       if (existingMatch) {
-        // Increment quantity of existing record
+        // Increment quantity of existing record and ensure supplier link metadata
         const updatedProf: FreeProfile = {
           ...existingMatch,
           quantity: (existingMatch.quantity || 0) + qtyToAdd,
@@ -221,7 +220,7 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
         };
         await saveFreeProfile(updatedProf);
       } else {
-        // Create new free profile
+        // Create new free profile linked to supplier account
         const newProf: FreeProfile = {
           id: `fp-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
           serviceName: acc.serviceName,
@@ -259,10 +258,8 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
         if (!acc) continue;
 
         const qtyToAdd = quantities[acc.id] || 1;
-        const existingMatch = freeProfiles.find(
-          (fp) =>
-            fp.serviceName === acc.serviceName &&
-            fp.email.toLowerCase().trim() === acc.email.toLowerCase().trim(),
+        const existingMatch = freeProfiles.find((fp) =>
+          doesFreeProfileMatchAccount(fp, acc, acc.supplier),
         );
 
         if (existingMatch) {
@@ -478,11 +475,7 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
               const isAdded = !!addedSuccessMap[acc.id];
 
               // Check if matching profile already in free inventory
-              const matchingFp = freeProfiles.find(
-                (fp) =>
-                  fp.serviceName === acc.serviceName &&
-                  fp.email.toLowerCase().trim() === acc.email.toLowerCase().trim(),
-              );
+              const matchingFp = acc.report.matchedFreeProfiles[0];
 
               const daysRemaining = acc.expirationDate
                 ? getDaysRemaining(acc.expirationDate)
@@ -508,7 +501,7 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
                     />
 
                     <div className="space-y-1.5 min-w-0 flex-1">
-                      {/* Platform & Supplier badges */}
+                      {/* Platform, Supplier & Occupancy badges */}
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
                           className={badgeProps.className}
@@ -524,6 +517,20 @@ export const AddFromSupplierModal: React.FC<AddFromSupplierModalProps> = ({
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#c9c918]/15 text-[#7a7a08] dark:text-[#dada28] border border-[#c9c918]/30">
                           <Truck className="w-2.5 h-2.5" />
                           <span>{acc.supplierName}</span>
+                        </span>
+
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            acc.report.availableSlots === 0 || acc.report.isOversold
+                              ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
+                              : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                          }`}
+                        >
+                          <span>
+                            {acc.report.occupiedCount}/{acc.report.capacity} ·{" "}
+                            {acc.report.availableSlots}{" "}
+                            {resolvedLanguage === "en" ? "free" : "libre(s)"}
+                          </span>
                         </span>
 
                         {matchingFp && (

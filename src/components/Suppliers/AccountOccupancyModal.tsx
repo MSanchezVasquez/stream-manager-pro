@@ -13,8 +13,9 @@ import {
   User,
   Lock,
   Calendar,
+  Sparkles,
 } from "lucide-react";
-import { Client, ClientSubscription, Supplier, SupplierAccount } from "../../types";
+import { Client, ClientSubscription, FreeProfile, Supplier, SupplierAccount } from "../../types";
 import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
@@ -49,12 +50,13 @@ export const AccountOccupancyModal: React.FC<AccountOccupancyModalProps> = ({
   const { resolvedLanguage } = useTranslation();
   const isEn = resolvedLanguage === "en";
 
-  const { clients, suppliers, freeProfiles, saveSupplier, saveClient } =
+  const { clients, suppliers, freeProfiles, saveSupplier, saveClient, saveFreeProfile } =
     useDataStore();
 
   const [reassigningSubKey, setReassigningSubKey] = useState<string | null>(null);
   const [targetAccountValue, setTargetAccountValue] = useState<string>("");
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [publishingFree, setPublishingFree] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Obtener la versión más actualizada del proveedor/cuenta desde el store
@@ -125,6 +127,52 @@ export const AccountOccupancyModal: React.FC<AccountOccupancyModalProps> = ({
       ...currentSupplier,
       accounts: updatedAccounts,
     });
+  };
+
+  const handlePublishToFreeProfiles = async () => {
+    if (report.availableSlots <= 0) return;
+    setPublishingFree(true);
+    try {
+      const existing = report.matchedFreeProfiles[0];
+      const payload: FreeProfile = existing
+        ? {
+            ...existing,
+            quantity: report.availableSlots,
+            email: currentAccount.email,
+            password: currentAccount.password || existing.password,
+            browser: currentAccount.browser || existing.browser,
+            supplierId: currentSupplier.id,
+            supplierName: currentSupplier.name,
+            supplierAccountId: currentAccount.id,
+            expirationDate:
+              currentAccount.expirationDate || existing.expirationDate,
+          }
+        : {
+            id: `fp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            serviceName: currentAccount.serviceName,
+            quantity: report.availableSlots,
+            email: currentAccount.email,
+            password: currentAccount.password,
+            browser: currentAccount.browser || "Google Chrome",
+            notes: currentAccount.notes || "",
+            supplierId: currentSupplier.id,
+            supplierName: currentSupplier.name,
+            supplierAccountId: currentAccount.id,
+            expirationDate: currentAccount.expirationDate,
+          };
+
+      const ok = await saveFreeProfile(payload);
+      if (ok) {
+        setFeedback(
+          isEn
+            ? `${report.availableSlots} free slot(s) synced to Free Profiles`
+            : `${report.availableSlots} cupo(s) publicado(s) en Perfiles Libres`,
+        );
+        setTimeout(() => setFeedback(null), 3500);
+      }
+    } finally {
+      setPublishingFree(false);
+    }
   };
 
   const handleConfirmReassign = async (
@@ -300,6 +348,38 @@ export const AccountOccupancyModal: React.FC<AccountOccupancyModalProps> = ({
                 style={{ width: `${report.occupancyPct}%` }}
               />
             </div>
+
+            {report.availableSlots > 0 &&
+              report.freeProfilesStock !== report.availableSlots && (
+                <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] text-slate-600 dark:text-[#94949E]">
+                    {report.matchedFreeProfiles.length > 0
+                      ? isEn
+                        ? `Free Profiles has ${report.freeProfilesStock}, real free slots: ${report.availableSlots}`
+                        : `Perfiles Libres tiene ${report.freeProfilesStock}, cupos reales: ${report.availableSlots}`
+                      : isEn
+                        ? `${report.availableSlots} slot(s) not yet published in Free Profiles`
+                        : `${report.availableSlots} cupo(s) aún sin publicar en Perfiles Libres`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={publishingFree}
+                    onClick={handlePublishToFreeProfiles}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>
+                      {report.matchedFreeProfiles.length > 0
+                        ? isEn
+                          ? `Sync to ${report.availableSlots}`
+                          : `Actualizar a ${report.availableSlots}`
+                        : isEn
+                          ? `Publish ${report.availableSlots} to Free Profiles`
+                          : `Publicar ${report.availableSlots} en Perfiles Libres`}
+                    </span>
+                  </button>
+                </div>
+              )}
           </div>
 
           {feedback && (
