@@ -245,21 +245,6 @@ export const FreeProfilesList: React.FC = () => {
     }
   };
 
-  const handleQuickQuantityChange = async (
-    prof: FreeProfile,
-    delta: number,
-    e?: React.MouseEvent,
-  ) => {
-    e?.stopPropagation();
-    const current = prof.quantity || 1;
-    const next = Math.max(1, current + delta);
-    if (next === current) return;
-    await saveFreeProfile({
-      ...prof,
-      quantity: next,
-    });
-  };
-
   const handleQuickAdjustToRealSlots = async (
     prof: FreeProfile,
     realSlots: number,
@@ -628,47 +613,10 @@ export const FreeProfilesList: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Quantity Stepper & Quick Editor */}
-                  <div className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/20 rounded-lg p-0.5 shadow-2xs shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => handleQuickQuantityChange(prof, -1, e)}
-                      disabled={prof.quantity <= 1}
-                      className="w-5 h-5 flex items-center justify-center rounded text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                      title={
-                        isEn ? "Decrease quantity by 1" : "Restar 1 perfil libre"
-                      }
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(prof)}
-                      className="px-1.5 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer font-cascadia"
-                      title={
-                        isEn
-                          ? "Click to edit & link supplier account"
-                          : "Clic para editar y vincular cuenta de proveedor"
-                      }
-                    >
-                      <span className="whitespace-nowrap">
-                        {t("profiles.available", { count: prof.quantity })}
-                      </span>
-                      <Pencil className="w-2.5 h-2.5 opacity-60 shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={(e) => handleQuickQuantityChange(prof, 1, e)}
-                      className="w-5 h-5 flex items-center justify-center rounded text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer"
-                      title={
-                        isEn ? "Increase quantity by 1" : "Sumar 1 perfil libre"
-                      }
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
+                  {/* Available Count Badge */}
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs font-bold text-amber-700 dark:text-amber-400 font-cascadia whitespace-nowrap shrink-0">
+                    {t("profiles.available", { count: prof.quantity })}
+                  </span>
                 </div>
 
                 {/* Email */}
