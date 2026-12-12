@@ -612,11 +612,6 @@ export const FreeProfilesList: React.FC = () => {
                       </span>
                     </span>
                   </div>
-
-                  {/* Available Count Badge */}
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs font-bold text-amber-700 dark:text-amber-400 font-cascadia whitespace-nowrap shrink-0">
-                    {t("profiles.available", { count: prof.quantity })}
-                  </span>
                 </div>
 
                 {/* Email */}
@@ -818,8 +813,8 @@ export const FreeProfilesList: React.FC = () => {
                       <Unlink className="w-3 h-3 shrink-0" />
                       <span className="truncate">
                         {isEn
-                          ? "Not linked to supplier account"
-                          : "Sin cuenta de proveedor vinculada"}
+                          ? `Unlinked · ${t("profiles.available", { count: prof.quantity })}`
+                          : `Sin vincular · ${t("profiles.available", { count: prof.quantity })}`}
                       </span>
                     </span>
                     {allSupplierAccounts.length > 0 && (
