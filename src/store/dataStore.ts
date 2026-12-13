@@ -8,9 +8,12 @@ import {
   ClientSubscription,
   SupplierAccount,
   CashTransaction,
+  ComboPackage,
   PaymentMethod,
   PaymentStatus,
 } from "../types";
+import { getSubPaymentInfo } from "../utils/financeHelpers";
+import { splitComboAmountPaid } from "../utils/comboHelpers";
 import {
   db,
   COLLECTIONS,
@@ -46,6 +49,7 @@ interface DataState {
   freeProfiles: FreeProfile[];
   quickLinks: QuickLink[];
   transactions: CashTransaction[];
+  combos: ComboPackage[];
   loading: boolean;
   isSyncing: boolean;
   setIsSyncing: (isSyncing: boolean) => void;
@@ -65,11 +69,25 @@ interface DataState {
   }>;
   saveQuickLink: (link: QuickLink) => Promise<boolean>;
   deleteQuickLink: (linkId: string) => Promise<boolean>;
+  saveCombo: (combo: ComboPackage) => Promise<boolean>;
+  deleteCombo: (comboId: string) => Promise<boolean>;
   saveTransaction: (tx: CashTransaction) => Promise<boolean>;
   deleteTransaction: (txId: string) => Promise<boolean>;
   recordSubscriptionPayment: (
     clientId: string,
     subId: string,
+    payload: {
+      paymentAmount: number;
+      paymentMethod: PaymentMethod;
+      paymentDate?: string;
+      notes?: string;
+      registerInCash?: boolean;
+      forceMarkPaid?: boolean;
+    },
+  ) => Promise<boolean>;
+  recordComboPayment: (
+    clientId: string,
+    comboGroupId: string,
     payload: {
       paymentAmount: number;
       paymentMethod: PaymentMethod;
@@ -436,6 +454,7 @@ export const useDataStore = create<DataState>((set, get) => {
     freeProfiles: [],
     quickLinks: [],
     transactions: [],
+    combos: [],
     loading: true,
     isSyncing: false,
     setIsSyncing: (isSyncing) => set({ isSyncing }),
@@ -448,6 +467,7 @@ export const useDataStore = create<DataState>((set, get) => {
           freeProfiles: [],
           quickLinks: [],
           transactions: [],
+          combos: [],
           loading: false,
         });
         return () => {};
@@ -532,6 +552,17 @@ export const useDataStore = create<DataState>((set, get) => {
         },
         [],
       );
+      const unsubCombos = subscribeUserCollection<ComboPackage>(
+        uid,
+        COLLECTIONS.COMBOS,
+        (data) => {
+          const sorted = [...data].sort((a, b) =>
+            (a.name || "").localeCompare(b.name || "", "es", { sensitivity: "base" }),
+          );
+          set({ combos: sorted });
+        },
+        [],
+      );
 
       // Cuando el vault se desbloquea/bloquea (ej. el usuario ingresa la
       // passphrase en el modal), volvemos a descifrar los datos ya cargados
@@ -550,6 +581,7 @@ export const useDataStore = create<DataState>((set, get) => {
         unsubProfiles();
         unsubLinks();
         unsubTransactions();
+        unsubCombos();
         unsubVault();
       };
     },
@@ -1391,6 +1423,55 @@ export const useDataStore = create<DataState>((set, get) => {
         return success;
       }),
 
+    // --- CRUD COMBOS / PAQUETES ---
+    saveCombo: async (combo) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !combo) return false;
+
+        const previousCombos = get().combos;
+
+        set((state) => {
+          const idx = state.combos.findIndex((c) => c?.id === combo.id);
+          const nextList =
+            idx >= 0
+              ? state.combos.map((c, i) => (i === idx ? combo : c))
+              : [combo, ...state.combos];
+          nextList.sort((a, b) =>
+            (a.name || "").localeCompare(b.name || "", "es", { sensitivity: "base" }),
+          );
+          return { combos: nextList };
+        });
+
+        const success = await saveUserDocument(uid, COLLECTIONS.COMBOS, combo);
+        if (!success) {
+          set({ combos: previousCombos });
+        }
+        return success;
+      }),
+
+    deleteCombo: async (comboId) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !comboId) return false;
+
+        const previousCombos = get().combos;
+
+        set((state) => ({
+          combos: state.combos.filter((c) => c?.id !== comboId),
+        }));
+
+        const success = await deleteUserDocument(
+          uid,
+          COLLECTIONS.COMBOS,
+          comboId,
+        );
+        if (!success) {
+          set({ combos: previousCombos });
+        }
+        return success;
+      }),
+
     // --- CAJA HISTÓRICA / MOVIMIENTOS DE PAGO ---
     saveTransaction: async (tx) =>
       withSync(async () => {
@@ -1544,6 +1625,141 @@ export const useDataStore = create<DataState>((set, get) => {
             transactions: [tx, ...state.transactions].sort((a, b) =>
               (b.date || "").localeCompare(a.date || "") ||
               (b.createdAt || "").localeCompare(a.createdAt || ""),
+            ),
+          }));
+
+          const txSaved = await saveUserDocument(
+            uid,
+            COLLECTIONS.TRANSACTIONS,
+            tx,
+          );
+          if (!txSaved) {
+            set({ transactions: previousTransactions });
+          }
+        }
+
+        if (updatedClient.portalToken && updatedClient.portalEnabled) {
+          void syncPortalForClient(uid, updatedClient);
+        }
+
+        return true;
+      }),
+
+    recordComboPayment: async (clientId, comboGroupId, payload) =>
+      withSync(async () => {
+        const uid = useAuthStore.getState().user?.uid;
+        if (!uid || !clientId || !comboGroupId) return false;
+
+        const vaultKey = getVaultKey();
+        const previousClients = get().clients;
+        const targetClient = previousClients.find((c) => c?.id === clientId);
+        if (!targetClient) return false;
+
+        const memberSubs = targetClient.subscriptions.filter(
+          (s) => s.comboGroupId === comboGroupId,
+        );
+        if (memberSubs.length === 0) return false;
+
+        const addedAmount = Math.max(0, Number(payload.paymentAmount) || 0);
+        const paymentDate =
+          payload.paymentDate || new Date().toISOString().split("T")[0];
+
+        const memberInfos = memberSubs.map((s) => getSubPaymentInfo(s));
+        const pendingBalances = memberInfos.map((info) => info.pendingAmount);
+        const totalPendingBefore = pendingBalances.reduce((a, b) => a + b, 0);
+
+        const allocatedPayments = splitComboAmountPaid(
+          addedAmount,
+          totalPendingBefore > 0
+            ? pendingBalances
+            : memberInfos.map((i) => i.price),
+        );
+
+        const updatesById = new Map<string, ClientSubscription>();
+        memberSubs.forEach((sub, idx) => {
+          const info = memberInfos[idx];
+          const addAmt = allocatedPayments[idx] || 0;
+          const newTotalPaid = Number((info.amountPaid + addAmt).toFixed(2));
+
+          let nextStatus: PaymentStatus = "paid";
+          if (!payload.forceMarkPaid) {
+            if (info.price > 0) {
+              if (newTotalPaid <= 0) nextStatus = "pending";
+              else if (newTotalPaid + 0.009 < info.price) nextStatus = "partial";
+              else nextStatus = "paid";
+            } else {
+              nextStatus = newTotalPaid > 0 ? "paid" : "pending";
+            }
+          }
+
+          updatesById.set(sub.id, {
+            ...sub,
+            paymentStatus: nextStatus,
+            amountPaid:
+              nextStatus === "paid" && info.price > 0
+                ? Math.max(newTotalPaid, info.price)
+                : newTotalPaid,
+            paymentMethod: payload.paymentMethod,
+            lastPaidAt: paymentDate,
+          });
+        });
+
+        const updatedClient: Client = {
+          ...targetClient,
+          subscriptions: targetClient.subscriptions.map(
+            (s) => updatesById.get(s.id) || s,
+          ),
+        };
+
+        set((state) => ({
+          clients: state.clients.map((c) =>
+            c.id === clientId ? updatedClient : c,
+          ),
+        }));
+
+        const encryptedClient = await encryptClient(updatedClient, vaultKey);
+        const clientSaved = await saveUserDocument(
+          uid,
+          COLLECTIONS.CLIENTS,
+          encryptedClient,
+        );
+
+        if (!clientSaved) {
+          set({ clients: previousClients });
+          return false;
+        }
+
+        const comboLabel =
+          memberSubs.find((m) => m.comboName?.trim())?.comboName?.trim() ||
+          `Combo (${memberSubs.length})`;
+
+        if (payload.registerInCash !== false && addedAmount > 0) {
+          const tx: CashTransaction = {
+            id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            type: "income",
+            category:
+              memberInfos.some((i) => i.amountPaid > 0) ||
+              memberSubs.some((m) => m.paymentStatus === "pending")
+                ? "debt_collection"
+                : "client_payment",
+            amount: addedAmount,
+            date: paymentDate,
+            createdAt: new Date().toISOString(),
+            paymentMethod: payload.paymentMethod,
+            description: `${comboLabel} — ${targetClient.name}`,
+            clientId: targetClient.id,
+            clientName: targetClient.name,
+            subscriptionId: memberSubs[0].id,
+            serviceName: memberSubs[0].serviceName,
+            ...(payload.notes?.trim() ? { notes: payload.notes.trim() } : {}),
+          };
+
+          const previousTransactions = get().transactions;
+          set((state) => ({
+            transactions: [tx, ...state.transactions].sort(
+              (a, b) =>
+                (b.date || "").localeCompare(a.date || "") ||
+                (b.createdAt || "").localeCompare(a.createdAt || ""),
             ),
           }));
 
@@ -1831,13 +2047,15 @@ export const useDataStore = create<DataState>((set, get) => {
     // memoria). Si vas a permitir esta exportación, muestra una advertencia
     // explícita en la UI (UserProfile.tsx) antes de descargar el archivo.
     exportDataJSON: () => {
-      const { clients, suppliers, freeProfiles, quickLinks, transactions } = get();
+      const { clients, suppliers, freeProfiles, quickLinks, transactions, combos } =
+        get();
       const backup = {
         clients,
         suppliers,
         freeProfiles,
         quickLinks,
         transactions,
+        combos,
         exportedAt: new Date().toISOString(),
       };
       const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(backup, null, 2))}`;
@@ -1893,6 +2111,12 @@ export const useDataStore = create<DataState>((set, get) => {
             set({ transactions: parsed.transactions });
             for (const tx of parsed.transactions)
               await saveUserDocument(uid, COLLECTIONS.TRANSACTIONS, tx);
+          }
+
+          if (Array.isArray(parsed.combos)) {
+            set({ combos: parsed.combos });
+            for (const combo of parsed.combos)
+              await saveUserDocument(uid, COLLECTIONS.COMBOS, combo);
           }
 
           return true;

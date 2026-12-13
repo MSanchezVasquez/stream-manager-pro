@@ -17,8 +17,10 @@ import { RenewClientModal } from "./RenewClientModal";
 import { RecordPaymentModal } from "../Finance/RecordPaymentModal";
 import { DeliveryTicketModal } from "../common/DeliveryTicketModal";
 import { ClientPortalModal } from "./ClientPortalModal";
+import { ComboPackagesModal } from "./ComboPackagesModal";
 import { getClientPortalUrl } from "../../utils/clientPortal";
 import { getSubPaymentInfo } from "../../utils/financeHelpers";
+import { getComboSummaryStats } from "../../utils/comboHelpers";
 import { useTranslation } from "../../utils/translations";
 
 function useColumnCount(): number {
@@ -51,6 +53,7 @@ interface ClientListProps {
 
 const PLATFORM_FILTER_OPTIONS = [
   "Todos",
+  "Combos",
   "Netflix",
   "Disney+",
   "HBO Max",
@@ -67,7 +70,7 @@ export const ClientList: React.FC<ClientListProps> = ({
   globalSearchQuery,
   onSwitchTab,
 }) => {
-  const { clients, freeProfiles, deleteClient, saveClient } = useDataStore();
+  const { clients, freeProfiles, combos, deleteClient, saveClient } = useDataStore();
   const { t } = useTranslation();
 
   const [platformFilter, setPlatformFilter] = useState<string>("Todos");
@@ -94,10 +97,12 @@ export const ClientList: React.FC<ClientListProps> = ({
   const [clientToRenew, setClientToRenew] = useState<{
     client: Client;
     targetSubId?: string;
+    targetComboGroupId?: string;
   } | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<{
     client: Client;
     subscription: ClientSubscription;
+    comboSubs?: ClientSubscription[];
   } | null>(null);
   const [whatsAppSub, setWhatsAppSub] = useState<{
     clientName: string;
@@ -105,6 +110,8 @@ export const ClientList: React.FC<ClientListProps> = ({
     phone?: string;
     isRenewal?: boolean;
     allRenewedSubs?: ClientSubscription[];
+    comboName?: string;
+    comboTotalPrice?: number;
     portalUrl?: string;
   } | null>(null);
   const [ticketTarget, setTicketTarget] = useState<{
@@ -115,6 +122,7 @@ export const ClientList: React.FC<ClientListProps> = ({
   const [portalTargetClient, setPortalTargetClient] = useState<Client | null>(
     null,
   );
+  const [isCombosModalOpen, setIsCombosModalOpen] = useState(false);
 
   const effectiveSearch = (globalSearchQuery || localSearch).trim();
 
@@ -138,18 +146,20 @@ export const ClientList: React.FC<ClientListProps> = ({
     });
   }, [clients, effectiveSearch, statusFilter]);
 
+  const matchesPlatformFilterOption = (sub: ClientSubscription) => {
+    if (platformFilter === "Todos") return true;
+    if (platformFilter === "Combos") return Boolean(sub.comboGroupId);
+    const filterLower = platformFilter.toLowerCase();
+    const subLower = sub.serviceName.toLowerCase();
+    return filterLower === "prime video"
+      ? subLower.includes("prime") || subLower.includes("amazon")
+      : subLower.includes(filterLower);
+  };
+
   // Filter helper: check if an individual subscription matches platform and health filters
   const isSubMatchingFilters = (sub: ClientSubscription) => {
-    // 1. Platform filter
-    if (platformFilter !== "Todos") {
-      const filterLower = platformFilter.toLowerCase();
-      const subLower = sub.serviceName.toLowerCase();
-      const matchesPlat =
-        filterLower === "prime video"
-          ? subLower.includes("prime") || subLower.includes("amazon")
-          : subLower.includes(filterLower);
-      if (!matchesPlat) return false;
-    }
+    // 1. Platform / Combos filter
+    if (!matchesPlatformFilterOption(sub)) return false;
 
     // 2. Health / debt filter
     if (healthFilter !== "all") {
@@ -180,13 +190,7 @@ export const ClientList: React.FC<ClientListProps> = ({
     (acc, client) => {
       let subs = client.subscriptions;
       if (platformFilter !== "Todos") {
-        const filterLower = platformFilter.toLowerCase();
-        subs = subs.filter((sub) => {
-          const subLower = sub.serviceName.toLowerCase();
-          return filterLower === "prime video"
-            ? subLower.includes("prime") || subLower.includes("amazon")
-            : subLower.includes(filterLower);
-        });
+        subs = subs.filter(matchesPlatformFilterOption);
       }
 
       if (subs.length === 0) return acc;
@@ -220,13 +224,7 @@ export const ClientList: React.FC<ClientListProps> = ({
     platformFilter === "Todos"
       ? clientsInStatus.length
       : clientsInStatus.filter((c) =>
-          c.subscriptions.some((sub) => {
-            const filterLower = platformFilter.toLowerCase();
-            const subLower = sub.serviceName.toLowerCase();
-            return filterLower === "prime video"
-              ? subLower.includes("prime") || subLower.includes("amazon")
-              : subLower.includes(filterLower);
-          }),
+          c.subscriptions.some(matchesPlatformFilterOption),
         ).length;
 
   // Filter clients by status (active / inactive), health status, and platform
@@ -248,6 +246,7 @@ export const ClientList: React.FC<ClientListProps> = ({
       const matchesSub = client.subscriptions.some(
         (sub) =>
           sub.serviceName.toLowerCase().includes(query) ||
+          (sub.comboName && sub.comboName.toLowerCase().includes(query)) ||
           (sub.email && sub.email.toLowerCase().includes(query)) ||
           (sub.profileName && sub.profileName.toLowerCase().includes(query)),
       );
@@ -364,6 +363,8 @@ export const ClientList: React.FC<ClientListProps> = ({
             prev === "name-asc" ? "name-desc" : "name-asc",
           )
         }
+        onOpenCombos={() => setIsCombosModalOpen(true)}
+        comboCount={combos.length}
         onAddClient={() => {
           setEditingClient(null);
           setIsClientModalOpen(true);
@@ -494,6 +495,44 @@ export const ClientList: React.FC<ClientListProps> = ({
                         mode: "delivery",
                       })
                     }
+                    onRenewCombo={(c, comboGroupId) =>
+                      setClientToRenew({
+                        client: c,
+                        targetComboGroupId: comboGroupId,
+                      })
+                    }
+                    onRecordComboPayment={(c, comboSubs) =>
+                      setPaymentTarget({
+                        client: c,
+                        subscription: comboSubs[0],
+                        comboSubs,
+                      })
+                    }
+                    onShowComboTicket={(c, comboSubs) =>
+                      setTicketTarget({
+                        client: c,
+                        subs: comboSubs,
+                        mode: "delivery",
+                      })
+                    }
+                    onNotifyComboWhatsApp={(c, comboSubs) => {
+                      const comboStats = getComboSummaryStats(comboSubs);
+                      const comboName =
+                        comboSubs.find((m) => m.comboName?.trim())?.comboName?.trim() ||
+                        `Combo (${comboSubs.length})`;
+                      setWhatsAppSub({
+                        clientName: c.name,
+                        sub: comboSubs[0],
+                        phone: c.phone,
+                        allRenewedSubs: comboSubs,
+                        comboName,
+                        comboTotalPrice: comboStats.totalPrice,
+                        portalUrl:
+                          c.portalEnabled && c.portalToken
+                            ? getClientPortalUrl(c.portalToken)
+                            : undefined,
+                      });
+                    }}
                     onOpenPortal={(c) => setPortalTargetClient(c)}
                   />
                 );
@@ -510,6 +549,7 @@ export const ClientList: React.FC<ClientListProps> = ({
           onClose={() => setClientToRenew(null)}
           client={clientToRenew.client}
           targetSubscriptionId={clientToRenew.targetSubId}
+          targetComboGroupId={clientToRenew.targetComboGroupId}
           onNotifyWhatsApp={(sub, name, phone, allRenewedSubs) => {
             const matched = clientToRenew.client;
             setWhatsAppSub({
@@ -557,14 +597,14 @@ export const ClientList: React.FC<ClientListProps> = ({
           isOpen={!!whatsAppSub}
           onClose={() => setWhatsAppSub(null)}
           clientName={whatsAppSub.clientName}
-          serviceName={whatsAppSub.sub.serviceName}
+          serviceName={whatsAppSub.comboName || whatsAppSub.sub.serviceName}
           cutDate={whatsAppSub.sub.cutDate}
           email={whatsAppSub.sub.email}
           password={whatsAppSub.sub.password}
           profileName={whatsAppSub.sub.profileName}
           pin={whatsAppSub.sub.pin}
           phone={whatsAppSub.phone}
-          price={whatsAppSub.sub.price}
+          price={whatsAppSub.comboTotalPrice ?? whatsAppSub.sub.price}
           isRenewal={whatsAppSub.isRenewal}
           renewedSubs={whatsAppSub.allRenewedSubs}
           portalUrl={whatsAppSub.portalUrl}
@@ -588,6 +628,7 @@ export const ClientList: React.FC<ClientListProps> = ({
           onClose={() => setPaymentTarget(null)}
           client={paymentTarget.client}
           subscription={paymentTarget.subscription}
+          comboSubs={paymentTarget.comboSubs}
         />
       )}
 
@@ -610,6 +651,12 @@ export const ClientList: React.FC<ClientListProps> = ({
           client={portalTargetClient}
         />
       )}
+
+      {/* Multi-Platform Combos & Packages Catalog */}
+      <ComboPackagesModal
+        isOpen={isCombosModalOpen}
+        onClose={() => setIsCombosModalOpen(false)}
+      />
     </div>
   );
 };

@@ -54,10 +54,10 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
   // Determinar la plantilla inicial según el contexto
   const initialType: TemplateType = useMemo(() => {
+    if (renewedSubs && renewedSubs.length > 1) {
+      return "multi_renewal";
+    }
     if (isRenewal) {
-      if (renewedSubs && renewedSubs.length > 1) {
-        return "multi_renewal";
-      }
       return "renewal";
     }
     const days = cutDate ? getDaysRemaining(cutDate) : 0;

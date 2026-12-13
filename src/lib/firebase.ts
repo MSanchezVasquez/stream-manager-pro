@@ -87,6 +87,7 @@ export const COLLECTIONS = {
   FREE_PROFILES: "free_profiles",
   QUICK_LINKS: "quick_links",
   TRANSACTIONS: "transactions",
+  COMBOS: "combos",
 };
 
 /**

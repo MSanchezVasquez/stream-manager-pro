@@ -126,6 +126,11 @@ function sanitizeSubForPortal(
       ? { amountPaid: sub.amountPaid }
       : {}),
     ...(sub.paymentMethod ? { paymentMethod: sub.paymentMethod } : {}),
+    ...(sub.comboGroupId ? { comboGroupId: sub.comboGroupId.slice(0, 128) } : {}),
+    ...(sub.comboName ? { comboName: sub.comboName.slice(0, 120) } : {}),
+    ...(typeof sub.comboTotalPrice === "number"
+      ? { comboTotalPrice: sub.comboTotalPrice }
+      : {}),
   };
 }
 

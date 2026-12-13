@@ -20,10 +20,13 @@ import {
   RefreshCw,
   Receipt,
   Link2,
+  Layers,
+  Unlink2,
 } from "lucide-react";
 import {
   Client,
   ClientSubscription,
+  ComboPackage,
   PaymentMethod,
   PaymentStatus,
 } from "../../types";
@@ -31,6 +34,12 @@ import {
   useDataStore,
   isSubscriptionFromFreeProfile,
 } from "../../store/dataStore";
+import { ComboPackagesModal } from "./ComboPackagesModal";
+import {
+  allocateComboPrice,
+  formatComboCatalogSummary,
+  groupSubscriptionsByCombo,
+} from "../../utils/comboHelpers";
 import {
   PAYMENT_METHODS,
   getSubPaymentInfo,
@@ -82,8 +91,15 @@ export const ClientModal: React.FC<ClientModalProps> = ({
   onOpenPortal,
 }) => {
   const { t, resolvedLanguage } = useTranslation();
-  const { clients, freeProfiles, saveClient, deleteClient, saveTransaction } =
-    useDataStore();
+  const isEn = resolvedLanguage === "en";
+  const {
+    clients,
+    freeProfiles,
+    combos,
+    saveClient,
+    deleteClient,
+    saveTransaction,
+  } = useDataStore();
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -95,6 +111,8 @@ export const ClientModal: React.FC<ClientModalProps> = ({
   const [duplicateClient, setDuplicateClient] = useState<Client | null>(null);
   const [confirmDuplicateAnyway, setConfirmDuplicateAnyway] = useState(false);
   const [registerCashOnSave, setRegisterCashOnSave] = useState(true);
+  const [showComboPicker, setShowComboPicker] = useState(false);
+  const [isCombosCatalogOpen, setIsCombosCatalogOpen] = useState(false);
 
   const initialCutDatesRef = useRef<Record<string, string>>({});
   const [renewalBaseMap, setRenewalBaseMap] = useState<
@@ -222,8 +240,162 @@ export const ClientModal: React.FC<ClientModalProps> = ({
     ]);
   };
 
+  const handleApplyCombo = (combo: ComboPackage) => {
+    setRegisterCashOnSave(true);
+    setShowComboPicker(false);
+
+    const todayStr = getTodayFormatted();
+    const newCutDate = addPeriodToDateString(
+      todayStr,
+      combo.periodValue || 1,
+      combo.periodUnit || "months",
+    );
+    const totalDays = getDaysDifference(todayStr, newCutDate);
+    const comboGroupId = `cg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const memberPrices = allocateComboPrice(combo.price, combo.services.length);
+
+    const newSubs: ClientSubscription[] = combo.services.map((serviceName, idx) => ({
+      id: crypto.randomUUID(),
+      clientId: activeClient?.id || "",
+      clientName: name || "Cliente",
+      serviceName,
+      hireDate: todayStr,
+      cutDate: newCutDate,
+      periodUnit: combo.periodUnit || "months",
+      periodValue: combo.periodValue || 1,
+      periodDays: totalDays > 0 ? totalDays : 30,
+      email: "",
+      password: "",
+      profileName: "",
+      pin: "",
+      status: "active",
+      price: memberPrices[idx] ?? 0,
+      paymentStatus: "paid",
+      amountPaid: memberPrices[idx] ?? 0,
+      paymentMethod: "yape",
+      comboId: combo.id,
+      comboGroupId,
+      comboName: combo.name,
+      comboTotalPrice: combo.price,
+      ...(combo.regularPrice ? { comboRegularPrice: combo.regularPrice } : {}),
+    }));
+
+    setSubscriptions((prev) => {
+      // Si solo existía una fila vacía inicial sin plataforma ni correo ni precio, reemplazarla
+      const isSingleBlankRow =
+        prev.length === 1 &&
+        !prev[0].serviceName &&
+        !prev[0].email &&
+        !prev[0].price;
+      return isSingleBlankRow ? newSubs : [...prev, ...newSubs];
+    });
+  };
+
+  const handleGroupUngroupedAsCombo = () => {
+    const ungrouped = subscriptions.filter((s) => !s.comboGroupId);
+    if (ungrouped.length < 2) return;
+    const comboGroupId = `cg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const sumPrices = Number(
+      ungrouped.reduce((acc, s) => acc + (Number(s.price) || 0), 0).toFixed(2),
+    );
+    const defaultName = isEn
+      ? `Custom Combo (${ungrouped.length})`
+      : `Combo Personalizado (${ungrouped.length})`;
+    const ungroupedIds = new Set(ungrouped.map((u) => u.id));
+
+    setSubscriptions((prev) =>
+      prev.map((s) =>
+        ungroupedIds.has(s.id)
+          ? {
+              ...s,
+              comboGroupId,
+              comboName: defaultName,
+              comboTotalPrice: sumPrices,
+            }
+          : s,
+      ),
+    );
+  };
+
+  const handleUpdateComboGroupTotal = (comboGroupId: string, newTotalStr: string) => {
+    const parsed = parseFloat(newTotalStr);
+    const newTotal = isNaN(parsed) ? 0 : Math.max(0, parsed);
+    const members = subscriptions.filter((s) => s.comboGroupId === comboGroupId);
+    if (members.length === 0) return;
+
+    const weights = members.map((m) => Number(m.price) || 0);
+    const allocated = allocateComboPrice(newTotal, members.length, weights);
+
+    let idx = 0;
+    setSubscriptions((prev) =>
+      prev.map((s) => {
+        if (s.comboGroupId !== comboGroupId) return s;
+        const nextPrice = allocated[idx] ?? 0;
+        idx += 1;
+        return {
+          ...s,
+          price: nextPrice,
+          comboTotalPrice: newTotal,
+          ...(s.paymentStatus === "paid" ? { amountPaid: nextPrice } : {}),
+        };
+      }),
+    );
+  };
+
+  const handleUpdateComboGroupName = (comboGroupId: string, newName: string) => {
+    setSubscriptions((prev) =>
+      prev.map((s) =>
+        s.comboGroupId === comboGroupId ? { ...s, comboName: newName } : s,
+      ),
+    );
+  };
+
+  const handleUngroupCombo = (comboGroupId: string) => {
+    setSubscriptions((prev) =>
+      prev.map((s) => {
+        if (s.comboGroupId !== comboGroupId) return s;
+        const next = { ...s };
+        delete next.comboGroupId;
+        delete next.comboId;
+        delete next.comboName;
+        delete next.comboTotalPrice;
+        delete next.comboRegularPrice;
+        return next;
+      }),
+    );
+  };
+
   const handleRemoveSubscription = (subId: string) => {
-    setSubscriptions(subscriptions.filter((s) => s.id !== subId));
+    setSubscriptions((prev) => {
+      const target = prev.find((s) => s.id === subId);
+      const remaining = prev.filter((s) => s.id !== subId);
+      if (!target?.comboGroupId) return remaining;
+      const sameGroupRemaining = remaining.filter(
+        (s) => s.comboGroupId === target.comboGroupId,
+      );
+      if (sameGroupRemaining.length <= 1) {
+        return remaining.map((s) => {
+          if (s.comboGroupId !== target.comboGroupId) return s;
+          const next = { ...s };
+          delete next.comboGroupId;
+          delete next.comboId;
+          delete next.comboName;
+          delete next.comboTotalPrice;
+          delete next.comboRegularPrice;
+          return next;
+        });
+      }
+      const nextSum = Number(
+        sameGroupRemaining
+          .reduce((acc, s) => acc + (Number(s.price) || 0), 0)
+          .toFixed(2),
+      );
+      return remaining.map((s) =>
+        s.comboGroupId === target.comboGroupId
+          ? { ...s, comboTotalPrice: nextSum }
+          : s,
+      );
+    });
   };
 
   const handleUpdateSubscription = (
@@ -231,9 +403,25 @@ export const ClientModal: React.FC<ClientModalProps> = ({
     field: keyof ClientSubscription,
     value: any,
   ) => {
-    setSubscriptions(
-      subscriptions.map((s) => (s.id === subId ? { ...s, [field]: value } : s)),
-    );
+    setSubscriptions((prev) => {
+      const updated = prev.map((s) =>
+        s.id === subId ? { ...s, [field]: value } : s,
+      );
+      if (field !== "price") return updated;
+      const target = updated.find((s) => s.id === subId);
+      if (!target?.comboGroupId) return updated;
+      const groupSum = Number(
+        updated
+          .filter((s) => s.comboGroupId === target.comboGroupId)
+          .reduce((acc, s) => acc + (Number(s.price) || 0), 0)
+          .toFixed(2),
+      );
+      return updated.map((s) =>
+        s.comboGroupId === target.comboGroupId
+          ? { ...s, comboTotalPrice: groupSum }
+          : s,
+      );
+    });
   };
 
   const handlePeriodChange = (
@@ -656,32 +844,198 @@ export const ClientModal: React.FC<ClientModalProps> = ({
 
               {/* Subscriptions List */}
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <Tv className="w-4 h-4 text-purple-500" />
                     {t("clientModal.services")} ({subscriptions.length})
                   </h4>
-                  <button
-                    type="button"
-                    onClick={handleAddSubscription}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 text-slate-900 dark:text-white border border-slate-300/80 dark:border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t("clientModal.addService")}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {subscriptions.filter((s) => !s.comboGroupId).length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={handleGroupUngroupedAsCombo}
+                        className="px-2.5 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title={
+                          isEn
+                            ? "Group standalone services into a single combo"
+                            : "Agrupar los servicios sueltos en un combo"
+                        }
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>{isEn ? "Group as combo" : "Agrupar combo"}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowComboPicker((v) => !v)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        showComboPicker
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-indigo-500/10 hover:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25"
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>{isEn ? "Add Combo" : "Agregar Combo"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddSubscription}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 dark:bg-white/10 dark:hover:bg-white/15 text-slate-900 dark:text-white border border-slate-300/80 dark:border-white/15 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t("clientModal.addService")}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Quick Combo Picker Drawer */}
+                {showComboPicker && (
+                  <div className="p-3.5 rounded-xl border border-indigo-500/30 bg-indigo-500/5 dark:bg-indigo-500/10 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>
+                          {isEn
+                            ? "Select a combo package to apply"
+                            : "Selecciona un combo para aplicar al cliente"}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsCombosCatalogOpen(true)}
+                        className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                      >
+                        {isEn ? "Manage packages" : "Gestionar paquetes"}
+                      </button>
+                    </div>
+
+                    {combos.length === 0 ? (
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-[#141418] p-3 rounded-lg border border-slate-200 dark:border-[#25252D]">
+                        <span>
+                          {isEn
+                            ? "You haven't created any reusable combo packages yet."
+                            : "Aún no tienes paquetes reutilizables creados."}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsCombosCatalogOpen(true)}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                          {isEn ? "Create first combo" : "Crear paquete"}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {combos.map((combo) => (
+                          <button
+                            key={combo.id}
+                            type="button"
+                            onClick={() => handleApplyCombo(combo)}
+                            className="p-2.5 rounded-xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#2A2A35] hover:border-indigo-500 text-left transition-all cursor-pointer"
+                          >
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {combo.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-[#94949E] font-cascadia mt-0.5 truncate">
+                              {formatComboCatalogSummary(combo, isEn)}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Combo Group Summaries inside Editor */}
+                {groupSubscriptionsByCombo(subscriptions)
+                  .filter((g) => g.kind === "combo")
+                  .map((group) => {
+                    if (group.kind !== "combo") return null;
+                    return (
+                      <div
+                        key={`editor-group-${group.comboGroupId}`}
+                        className="p-3 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] dark:bg-indigo-500/[0.07] space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <Layers className="w-4 h-4 text-indigo-500 shrink-0" />
+                            <input
+                              type="text"
+                              value={group.comboName}
+                              onChange={(e) =>
+                                handleUpdateComboGroupName(
+                                  group.comboGroupId,
+                                  e.target.value,
+                                )
+                              }
+                              className="bg-transparent border-b border-transparent focus:border-indigo-500 text-xs font-bold text-slate-900 dark:text-white outline-none min-w-0 flex-1"
+                              placeholder="Nombre del combo"
+                            />
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                              {group.subs.length} {isEn ? "services" : "servicios"}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1 text-xs">
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {isEn ? "Total S/" : "Total S/"}
+                              </span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                value={group.comboTotalPrice || ""}
+                                onChange={(e) =>
+                                  handleUpdateComboGroupTotal(
+                                    group.comboGroupId,
+                                    e.target.value,
+                                  )
+                                }
+                                onFocus={(e) => e.target.select()}
+                                className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2D2D35] bg-white dark:bg-[#0F0F12] text-right font-cascadia font-bold text-xs text-emerald-600 dark:text-emerald-400 outline-none focus:border-indigo-500"
+                              />
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleUngroupCombo(group.comboGroupId)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                              title={
+                                isEn ? "Ungroup combo services" : "Desagrupar combo"
+                              }
+                            >
+                              <Unlink2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
 
                 <div className="space-y-4">
                   {subscriptions.map((sub, index) => (
                     <div
                       key={sub.id}
-                      className="p-4 rounded-2xl border border-slate-200 dark:border-[#25252D] bg-slate-50/70 dark:bg-[#181820] space-y-3 relative"
+                      className={`p-4 rounded-2xl border bg-slate-50/70 dark:bg-[#181820] space-y-3 relative ${
+                        sub.comboGroupId
+                          ? "border-indigo-500/30 dark:border-indigo-500/30"
+                          : "border-slate-200 dark:border-[#25252D]"
+                      }`}
                     >
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold text-slate-900 dark:text-white">
                             {t("clientModal.serviceNumber")}{index + 1}
                           </span>
+                          {sub.comboGroupId && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
+                              <Layers className="w-2.5 h-2.5" />
+                              <span>{sub.comboName || "Combo"}</span>
+                            </span>
+                          )}
                           {isSubscriptionFromFreeProfile(sub, freeProfiles) && (
                             <span
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20"
@@ -1430,6 +1784,13 @@ export const ClientModal: React.FC<ClientModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Combo Catalog Manager & Quick Selector */}
+      <ComboPackagesModal
+        isOpen={isCombosCatalogOpen}
+        onClose={() => setIsCombosCatalogOpen(false)}
+        onApplyCombo={handleApplyCombo}
+      />
     </div>,
     document.body,
   );

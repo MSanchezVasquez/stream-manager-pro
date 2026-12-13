@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ArrowDownAZ,
   ArrowUpAZ,
+  Layers,
 } from "lucide-react";
 import { PlatformIcon } from "../common/PlatformIcon";
 import { useTranslation } from "../../utils/translations";
@@ -19,6 +20,8 @@ interface ClientListHeaderProps {
   onSelectPlatform: (platform: string) => void;
   platformOptions: string[];
   onAddClient: () => void;
+  onOpenCombos?: () => void;
+  comboCount?: number;
   sortOrder?: "name-asc" | "name-desc";
   onToggleSortOrder?: () => void;
 }
@@ -30,6 +33,8 @@ export const ClientListHeader: React.FC<ClientListHeaderProps> = ({
   onSelectPlatform,
   platformOptions,
   onAddClient,
+  onOpenCombos,
+  comboCount = 0,
   sortOrder = "name-asc",
   onToggleSortOrder,
 }) => {
@@ -145,7 +150,24 @@ export const ClientListHeader: React.FC<ClientListHeaderProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
+        <div className="flex items-center gap-2 shrink-0 ml-auto flex-wrap justify-end">
+          {onOpenCombos && (
+            <button
+              type="button"
+              onClick={onOpenCombos}
+              className="px-3 py-2 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/15 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+              title={isEn ? "Manage combo packages" : "Gestionar combos y paquetes"}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>{isEn ? "Combos" : "Combos"}</span>
+              {comboCount > 0 && (
+                <span className="font-cascadia text-[11px] opacity-80">
+                  ({comboCount})
+                </span>
+              )}
+            </button>
+          )}
+
           {onToggleSortOrder && (
             <button
               type="button"
@@ -216,8 +238,12 @@ export const ClientListHeader: React.FC<ClientListHeaderProps> = ({
                   : "bg-slate-100 dark:bg-[#1A1A1E] text-slate-600 dark:text-[#94949E] hover:bg-slate-200 dark:hover:bg-[#25252E] hover:text-slate-900 dark:hover:text-white border border-transparent dark:border-[#2D2D33]"
               }`}
             >
-              {plat !== "Todos" && (
-                <PlatformIcon platform={plat} className="w-3.5 h-3.5" />
+              {plat === "Combos" ? (
+                <Layers className="w-3.5 h-3.5" />
+              ) : (
+                plat !== "Todos" && (
+                  <PlatformIcon platform={plat} className="w-3.5 h-3.5" />
+                )
               )}
               <span>{plat === "Todos" ? t("clients.all") : plat}</span>
             </button>

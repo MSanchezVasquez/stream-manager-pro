@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Sun,
   User,
+  Layers,
 } from "lucide-react";
 import {
   Client,
@@ -36,6 +37,7 @@ import {
   getPlatformDisplayName,
 } from "../../utils/platformHelpers";
 import { getSubPaymentInfo } from "../../utils/financeHelpers";
+import { groupSubscriptionsByCombo } from "../../utils/comboHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
 import { CircularSpinner } from "../common/LoadingSpinners";
 import { DeliveryTicketModal } from "../common/DeliveryTicketModal";
@@ -68,6 +70,9 @@ function toClientSubscription(
     paymentStatus: sub.paymentStatus,
     amountPaid: sub.amountPaid,
     paymentMethod: sub.paymentMethod,
+    comboGroupId: sub.comboGroupId,
+    comboName: sub.comboName,
+    comboTotalPrice: sub.comboTotalPrice,
   };
 }
 
@@ -407,7 +412,7 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
           </div>
         </section>
 
-        {/* Subscriptions Grid */}
+        {/* Subscriptions Grid & Combos */}
         {portal.subscriptions.length === 0 ? (
           <section className="rounded-2xl bg-white dark:bg-[#14141A] border border-slate-200 dark:border-[#22222C] p-10 text-center">
             <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
@@ -415,138 +420,89 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
             </p>
           </section>
         ) : (
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {portal.subscriptions.map((sub) => {
-              const statusInfo = getSubStatusPresentation(sub);
-              const StatusIcon = statusInfo.icon;
-              const mappedSub = toClientSubscription(sub, portal);
-              const pay = getSubPaymentInfo(mappedSub);
-              const periodLabel = formatSubscriptionPeriod(
-                sub.periodUnit,
-                sub.periodValue,
-                sub.periodDays,
-                "es",
-              );
-              const isPassShown = !!revealedPasswords[sub.id];
+          <div className="space-y-6">
+            {(() => {
+              const entries = groupSubscriptionsByCombo(portal.subscriptions);
+              const renderSubCard = (sub: PublicClientPortalSub) => {
+                const statusInfo = getSubStatusPresentation(sub);
+                const StatusIcon = statusInfo.icon;
+                const mappedSub = toClientSubscription(sub, portal);
+                const pay = getSubPaymentInfo(mappedSub);
+                const periodLabel = formatSubscriptionPeriod(
+                  sub.periodUnit,
+                  sub.periodValue,
+                  sub.periodDays,
+                  "es",
+                );
+                const isPassShown = !!revealedPasswords[sub.id];
 
-              return (
-                <article
-                  key={sub.id}
-                  className="rounded-2xl bg-white dark:bg-[#14141A] border border-slate-200 dark:border-[#22222C] p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-4">
-                    {/* Platform Title + Explicit Status */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <PlatformIcon
-                          platform={sub.serviceName}
-                          className="w-9 h-9 rounded-xl shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
-                            {getPlatformDisplayName(sub.serviceName)}
-                          </h2>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {periodLabel}
-                            {sub.hireDate ? ` · Desde ${sub.hireDate}` : ""}
-                          </p>
+                return (
+                  <article
+                    key={sub.id}
+                    className="rounded-2xl bg-white dark:bg-[#14141A] border border-slate-200 dark:border-[#22222C] p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-4">
+                      {/* Platform Title + Explicit Status */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <PlatformIcon
+                            platform={sub.serviceName}
+                            className="w-9 h-9 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                              {getPlatformDisplayName(sub.serviceName)}
+                            </h2>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {periodLabel}
+                              {sub.hireDate ? ` · Desde ${sub.hireDate}` : ""}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${statusInfo.textClass}`}
+                        >
+                          <StatusIcon className="w-4 h-4 shrink-0" />
+                          <span>{statusInfo.label}</span>
                         </div>
                       </div>
 
-                      <div
-                        className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${statusInfo.textClass}`}
-                      >
-                        <StatusIcon className="w-4 h-4 shrink-0" />
-                        <span>{statusInfo.label}</span>
-                      </div>
-                    </div>
-
-                    {/* Cut Date Highlight Row */}
-                    <div className="flex items-center justify-between gap-2 py-2.5 border-y border-slate-100 dark:border-[#22222C] text-xs">
-                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                        <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                        <span>Fecha de corte</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-bold tabular-nums text-slate-900 dark:text-white">
-                          {sub.cutDate || "Sin fecha"}
-                        </span>
-                        <span className="mx-1.5 text-slate-300 dark:text-slate-600">
-                          ·
-                        </span>
-                        <span className={`font-medium ${statusInfo.textClass}`}>
-                          {statusInfo.daysLabel}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Credentials List */}
-                    <div className="space-y-2.5 text-sm">
-                      {sub.email && (
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-400">
-                            <Mail className="w-4 h-4 shrink-0" />
-                            <span className="truncate font-mono text-xs sm:text-sm text-slate-900 dark:text-slate-100">
-                              {sub.email}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(sub.email!, `${sub.id}-email`)}
-                            className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                          >
-                            {copiedId === `${sub.id}-email` ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-500" />
-                                <span>Copiado</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copiar</span>
-                              </>
-                            )}
-                          </button>
+                      {/* Cut Date Highlight Row */}
+                      <div className="flex items-center justify-between gap-2 py-2.5 border-y border-slate-100 dark:border-[#22222C] text-xs">
+                        <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                          <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span>Fecha de corte</span>
                         </div>
-                      )}
+                        <div className="text-right">
+                          <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+                            {sub.cutDate || "Sin fecha"}
+                          </span>
+                          <span className="mx-1.5 text-slate-300 dark:text-slate-600">
+                            ·
+                          </span>
+                          <span className={`font-medium ${statusInfo.textClass}`}>
+                            {statusInfo.daysLabel}
+                          </span>
+                        </div>
+                      </div>
 
-                      {portal.showPassword && sub.password ? (
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-400">
-                            <Key className="w-4 h-4 shrink-0" />
-                            <span className="truncate font-mono text-xs sm:text-sm text-slate-900 dark:text-slate-100">
-                              {isPassShown ? sub.password : "••••••••••"}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                      {/* Credentials List */}
+                      <div className="space-y-2.5 text-sm">
+                        {sub.email && (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-400">
+                              <Mail className="w-4 h-4 shrink-0" />
+                              <span className="truncate font-mono text-xs sm:text-sm text-slate-900 dark:text-slate-100">
+                                {sub.email}
+                              </span>
+                            </div>
                             <button
                               type="button"
-                              onClick={() =>
-                                setRevealedPasswords((prev) => ({
-                                  ...prev,
-                                  [sub.id]: !prev[sub.id],
-                                }))
-                              }
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-[#252530] text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#1E1E26] transition-colors cursor-pointer"
-                              title={isPassShown ? "Ocultar clave" : "Ver clave"}
-                              aria-label={
-                                isPassShown ? "Ocultar clave" : "Ver clave"
-                              }
+                              onClick={() => handleCopy(sub.email!, `${sub.id}-email`)}
+                              className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                             >
-                              {isPassShown ? (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopy(sub.password!, `${sub.id}-pass`)
-                              }
-                              className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                            >
-                              {copiedId === `${sub.id}-pass` ? (
+                              {copiedId === `${sub.id}-email` ? (
                                 <>
                                   <Check className="w-3.5 h-3.5 text-emerald-500" />
                                   <span>Copiado</span>
@@ -559,91 +515,203 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
                               )}
                             </button>
                           </div>
-                        </div>
-                      ) : !portal.showPassword ? (
-                        <p className="text-xs text-slate-400 dark:text-slate-500">
-                          Contraseña protegida por el administrador.
-                        </p>
-                      ) : null}
+                        )}
 
-                      {(sub.profileName || sub.pin) && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700 dark:text-slate-200 min-w-0">
-                            {sub.profileName && (
-                              <span className="inline-flex items-center gap-1.5 truncate">
-                                <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                <span className="font-semibold">
-                                  {sub.profileName}
+                        {portal.showPassword && sub.password ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-400">
+                              <Key className="w-4 h-4 shrink-0" />
+                              <span className="truncate font-mono text-xs sm:text-sm text-slate-900 dark:text-slate-100">
+                                {isPassShown ? sub.password : "••••••••••"}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedPasswords((prev) => ({
+                                    ...prev,
+                                    [sub.id]: !prev[sub.id],
+                                  }))
+                                }
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-[#252530] text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#1E1E26] transition-colors cursor-pointer"
+                                title={isPassShown ? "Ocultar clave" : "Ver clave"}
+                                aria-label={
+                                  isPassShown ? "Ocultar clave" : "Ver clave"
+                                }
+                              >
+                                {isPassShown ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopy(sub.password!, `${sub.id}-pass`)
+                                }
+                                className="min-h-[36px] min-w-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                {copiedId === `${sub.id}-pass` ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                    <span>Copiado</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copiar</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        ) : !portal.showPassword ? (
+                          <p className="text-xs text-slate-400 dark:text-slate-500">
+                            Contraseña protegida por el administrador.
+                          </p>
+                        ) : null}
+
+                        {(sub.profileName || sub.pin) && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-700 dark:text-slate-200 min-w-0">
+                              {sub.profileName && (
+                                <span className="inline-flex items-center gap-1.5 truncate">
+                                  <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <span className="font-semibold">
+                                    {sub.profileName}
+                                  </span>
                                 </span>
-                              </span>
-                            )}
+                              )}
+                              {sub.pin && (
+                                <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  <span className="text-slate-400">PIN:</span>
+                                  <span className="font-bold">{sub.pin}</span>
+                                </span>
+                              )}
+                            </div>
+
                             {sub.pin && (
-                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                <span className="text-slate-400">PIN:</span>
-                                <span className="font-bold">{sub.pin}</span>
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(sub.pin!, `${sub.id}-pin`)}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                              >
+                                {copiedId === `${sub.id}-pin` ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                    <span>PIN copiado</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copiar PIN</span>
+                                  </>
+                                )}
+                              </button>
                             )}
                           </div>
+                        )}
+                      </div>
+                    </div>
 
-                          {sub.pin && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(sub.pin!, `${sub.id}-pin`)}
-                              className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-[#252530] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                            >
-                              {copiedId === `${sub.id}-pin` ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                                  <span>PIN copiado</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>Copiar PIN</span>
-                                </>
-                              )}
-                            </button>
-                          )}
+                    {/* Card Footer: Payment status + Receipt button */}
+                    <div className="pt-3 border-t border-slate-100 dark:border-[#22222C] flex items-center justify-between gap-3">
+                      <div className="text-xs">
+                        {pay.price > 0 ? (
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              pay.hasDebt
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }`}
+                          >
+                            {pay.hasDebt
+                              ? `Saldo pendiente: S/ ${pay.pendingAmount.toFixed(2)}`
+                              : `Pagado · S/ ${pay.price.toFixed(2)}`}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Plan asignado
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setTicketModalSubs([mappedSub])}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#262632] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1D1D25] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Receipt className="w-3.5 h-3.5 shrink-0" />
+                        <span>Ver comprobante</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              };
+
+              const comboEntries = entries.filter((e) => e.kind === "combo");
+              const singleEntries = entries.filter((e) => e.kind === "single");
+
+              return (
+                <>
+                  {comboEntries.map((entry) => {
+                    if (entry.kind !== "combo") return null;
+                    const mappedGroup = entry.subs.map((s) =>
+                      toClientSubscription(s, portal),
+                    );
+                    return (
+                      <section
+                        key={`portal-combo-${entry.comboGroupId}`}
+                        className="rounded-2xl border border-indigo-500/25 dark:border-indigo-500/30 bg-indigo-500/[0.03] dark:bg-indigo-500/[0.05] p-4 sm:p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-indigo-500/15">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                              <Layers className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                                {entry.comboName}
+                              </h2>
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Paquete de {entry.subs.length} plataformas
+                                {entry.comboTotalPrice > 0
+                                  ? ` · Total S/ ${entry.comboTotalPrice.toFixed(2)}`
+                                  : ""}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setTicketModalSubs(mappedGroup)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Receipt className="w-3.5 h-3.5 shrink-0" />
+                            <span>Comprobante del combo</span>
+                          </button>
                         </div>
-                      )}
-                    </div>
-                  </div>
 
-                  {/* Card Footer: Payment status + Receipt button */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-[#22222C] flex items-center justify-between gap-3">
-                    <div className="text-xs">
-                      {pay.price > 0 ? (
-                        <span
-                          className={`font-semibold tabular-nums ${
-                            pay.hasDebt
-                              ? "text-rose-600 dark:text-rose-400"
-                              : "text-emerald-600 dark:text-emerald-400"
-                          }`}
-                        >
-                          {pay.hasDebt
-                            ? `Saldo pendiente: S/ ${pay.pendingAmount.toFixed(2)}`
-                            : `Pagado · S/ ${pay.price.toFixed(2)}`}
-                        </span>
-                      ) : (
-                        <span className="text-slate-500 dark:text-slate-400">
-                          Plan asignado
-                        </span>
-                      )}
-                    </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {entry.subs.map(renderSubCard)}
+                        </div>
+                      </section>
+                    );
+                  })}
 
-                    <button
-                      type="button"
-                      onClick={() => setTicketModalSubs([mappedSub])}
-                      className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-[#262632] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1D1D25] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Receipt className="w-3.5 h-3.5 shrink-0" />
-                      <span>Ver comprobante</span>
-                    </button>
-                  </div>
-                </article>
+                  {singleEntries.length > 0 && (
+                    <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {singleEntries.map((entry) =>
+                        entry.kind === "single" ? renderSubCard(entry.sub) : null,
+                      )}
+                    </section>
+                  )}
+                </>
               );
-            })}
-          </section>
+            })()}
+          </div>
         )}
 
         {/* Usage Rules Note */}

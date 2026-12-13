@@ -15,6 +15,7 @@ import {
   Mail,
   Shield,
   MessageSquare,
+  Layers,
 } from "lucide-react";
 import { Client, ClientSubscription } from "../../types";
 import { useMessageTemplateStore } from "../../store/messageTemplateStore";
@@ -97,9 +98,17 @@ async function renderTicketCanvasBlob(params: {
     issuedDateStr,
   } = params;
 
+  const singleComboName = (() => {
+    const ids = new Set(subs.map((s) => s.comboGroupId).filter(Boolean));
+    if (ids.size === 1 && subs.length > 1 && subs.every((s) => Boolean(s.comboGroupId))) {
+      return subs.find((s) => s.comboName?.trim())?.comboName?.trim() || "Combo";
+    }
+    return null;
+  })();
+
   const scale = 2;
   const width = 680;
-  const cardHeightBase = 235;
+  const cardHeightBase = singleComboName ? 268 : 235;
 
   const perSubHeights = subs.map((sub) => {
     let h = 110;
@@ -205,6 +214,26 @@ async function renderTicketCanvasBlob(params: {
   }
 
   cursorY += 74;
+
+  if (singleComboName) {
+    roundedRectPath(ctx, pad + 22, cursorY, cardW - 44, 28, 8);
+    ctx.fillStyle = "rgba(99, 102, 241, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(99, 102, 241, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = "#A5B4FC";
+    ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+    drawTruncatedText(
+      ctx,
+      `${isEn ? "PACKAGE" : "COMBO"}: ${singleComboName} (${subs.length})`,
+      pad + 36,
+      cursorY + 18,
+      cardW - 72,
+    );
+    cursorY += 36;
+  }
 
   // Subscriptions list
   let grandTotal = 0;
@@ -425,6 +454,28 @@ export const DeliveryTicketModal: React.FC<DeliveryTicketModalProps> = ({
     }
 
     lines.push("────────────────────────");
+
+    const singleComboName = (() => {
+      const ids = new Set(subscriptions.map((s) => s.comboGroupId).filter(Boolean));
+      if (
+        ids.size === 1 &&
+        subscriptions.length > 1 &&
+        subscriptions.every((s) => Boolean(s.comboGroupId))
+      ) {
+        return (
+          subscriptions.find((s) => s.comboName?.trim())?.comboName?.trim() ||
+          "Combo"
+        );
+      }
+      return null;
+    })();
+
+    if (singleComboName) {
+      lines.push(
+        `📦 *${isEn ? "Combo Package" : "Combo"}:* ${singleComboName} (${subscriptions.length})`,
+      );
+      lines.push("");
+    }
 
     let total = 0;
     subscriptions.forEach((sub) => {
@@ -706,6 +757,32 @@ export const DeliveryTicketModal: React.FC<DeliveryTicketModalProps> = ({
                   </span>
                 )}
               </div>
+
+              {/* Combo package banner if all ticket items share a combo */}
+              {(() => {
+                const ids = new Set(
+                  subscriptions.map((s) => s.comboGroupId).filter(Boolean),
+                );
+                const isComboTicket =
+                  ids.size === 1 &&
+                  subscriptions.length > 1 &&
+                  subscriptions.every((s) => Boolean(s.comboGroupId));
+                if (!isComboTicket) return null;
+                const comboName =
+                  subscriptions.find((s) => s.comboName?.trim())?.comboName?.trim() ||
+                  "Combo";
+                return (
+                  <div className="px-3 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 flex items-center justify-between gap-2 text-xs font-bold">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{comboName}</span>
+                    </span>
+                    <span className="text-[11px] font-cascadia shrink-0">
+                      {subscriptions.length} {isEn ? "services" : "servicios"}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {/* Subscription credential blocks */}
               {subscriptions.map((sub) => {

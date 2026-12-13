@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X, Wallet, CheckCircle2, Calendar, FileText } from "lucide-react";
+import { X, Wallet, CheckCircle2, Calendar, FileText, Layers } from "lucide-react";
 import { Client, ClientSubscription, PaymentMethod } from "../../types";
 import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
 import { getPlatformDisplayName } from "../../utils/platformHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
+import { getComboSummaryStats } from "../../utils/comboHelpers";
 import {
   PAYMENT_METHODS,
   getSubPaymentInfo,
@@ -18,6 +19,7 @@ interface RecordPaymentModalProps {
   onClose: () => void;
   client: Client | null;
   subscription: ClientSubscription | null;
+  comboSubs?: ClientSubscription[];
 }
 
 export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
@@ -25,11 +27,20 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   onClose,
   client,
   subscription,
+  comboSubs,
 }) => {
   useBodyScrollLock(isOpen);
-  const { recordSubscriptionPayment } = useDataStore();
+  const { recordSubscriptionPayment, recordComboPayment } = useDataStore();
   const { resolvedLanguage } = useTranslation();
   const isEn = resolvedLanguage === "en";
+
+  const isComboMode = Boolean(
+    comboSubs && comboSubs.length > 1 && comboSubs[0]?.comboGroupId,
+  );
+  const comboGroupId = comboSubs?.[0]?.comboGroupId || "";
+  const comboLabel =
+    comboSubs?.find((m) => m.comboName?.trim())?.comboName?.trim() ||
+    (comboSubs ? `Combo (${comboSubs.length})` : "");
 
   const [amountStr, setAmountStr] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("yape");
@@ -41,17 +52,30 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !subscription) return;
-    const info = getSubPaymentInfo(subscription);
+    const summaryInfo =
+      isComboMode && comboSubs
+        ? (() => {
+            const stats = getComboSummaryStats(comboSubs);
+            return {
+              price: stats.totalPrice,
+              amountPaid: stats.totalPaid,
+              pendingAmount: stats.pendingBalance,
+            };
+          })()
+        : getSubPaymentInfo(subscription);
+
     const defaultPay =
-      info.pendingAmount > 0 ? info.pendingAmount : info.price;
+      summaryInfo.pendingAmount > 0
+        ? summaryInfo.pendingAmount
+        : summaryInfo.price;
     setAmountStr(defaultPay > 0 ? String(defaultPay) : "");
     setPaymentMethod(subscription.paymentMethod || "yape");
     setPaymentDate(getTodayISODate());
     setNotes("");
     setRegisterInCash(true);
-    setMarkFullPaid(info.price === 0);
+    setMarkFullPaid(summaryInfo.price === 0);
     setErrorMsg("");
-  }, [isOpen, subscription]);
+  }, [isOpen, subscription, isComboMode, comboSubs]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -64,7 +88,18 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
   if (!isOpen || !client || !subscription) return null;
 
-  const info = getSubPaymentInfo(subscription);
+  const info =
+    isComboMode && comboSubs
+      ? (() => {
+          const stats = getComboSummaryStats(comboSubs);
+          return {
+            price: stats.totalPrice,
+            amountPaid: stats.totalPaid,
+            pendingAmount: stats.pendingBalance,
+          };
+        })()
+      : getSubPaymentInfo(subscription);
+
   const parsedAmount = Math.max(0, parseFloat(amountStr) || 0);
   const projectedRemaining = Math.max(
     0,
@@ -83,6 +118,20 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     }
 
     onClose();
+
+    if (isComboMode && comboGroupId) {
+      recordComboPayment(client.id, comboGroupId, {
+        paymentAmount: parsedAmount,
+        paymentMethod,
+        paymentDate,
+        notes,
+        registerInCash,
+        forceMarkPaid: markFullPaid || projectedRemaining <= 0.009,
+      }).catch((err) => {
+        console.error("Error recording combo payment:", err);
+      });
+      return;
+    }
 
     recordSubscriptionPayment(client.id, subscription.id, {
       paymentAmount: parsedAmount,
@@ -132,12 +181,18 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#1A1A1E] border border-slate-200/80 dark:border-[#2D2D33] mb-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <PlatformIcon
-                platform={subscription.serviceName}
-                className="w-4 h-4 shrink-0"
-              />
+              {isComboMode ? (
+                <Layers className="w-4 h-4 text-indigo-500 shrink-0" />
+              ) : (
+                <PlatformIcon
+                  platform={subscription.serviceName}
+                  className="w-4 h-4 shrink-0"
+                />
+              )}
               <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                {getPlatformDisplayName(subscription.serviceName)}
+                {isComboMode
+                  ? `${comboLabel} (${comboSubs?.length})`
+                  : getPlatformDisplayName(subscription.serviceName)}
               </span>
             </div>
             <span className="text-xs font-cascadia font-bold text-slate-700 dark:text-slate-200 shrink-0">

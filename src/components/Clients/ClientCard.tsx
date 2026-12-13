@@ -10,9 +10,17 @@ import {
   UserCheck,
   RotateCw,
   Link2,
+  Layers,
+  Wallet,
+  Receipt,
+  MessageSquare,
 } from "lucide-react";
 import { Client, ClientSubscription } from "../../types";
 import { getClientAccountHealth } from "../../utils/platformHelpers";
+import {
+  getComboSummaryStats,
+  groupSubscriptionsByCombo,
+} from "../../utils/comboHelpers";
 import { ClientSubscriptionItem } from "./ClientSubscriptionItem";
 import { useTranslation } from "../../utils/translations";
 
@@ -34,6 +42,10 @@ interface ClientCardProps {
   onRenew?: (client: Client, sub?: ClientSubscription) => void;
   onRecordPayment?: (client: Client, sub: ClientSubscription) => void;
   onShowTicket?: (client: Client, sub: ClientSubscription) => void;
+  onRenewCombo?: (client: Client, comboGroupId: string) => void;
+  onRecordComboPayment?: (client: Client, comboSubs: ClientSubscription[]) => void;
+  onShowComboTicket?: (client: Client, comboSubs: ClientSubscription[]) => void;
+  onNotifyComboWhatsApp?: (client: Client, comboSubs: ClientSubscription[]) => void;
   onOpenPortal?: (client: Client) => void;
 }
 
@@ -55,9 +67,15 @@ export const ClientCard: React.FC<ClientCardProps> = ({
   onRenew,
   onRecordPayment,
   onShowTicket,
+  onRenewCombo,
+  onRecordComboPayment,
+  onShowComboTicket,
+  onNotifyComboWhatsApp,
   onOpenPortal,
 }) => {
-  const { t } = useTranslation();
+  const { t, resolvedLanguage } = useTranslation();
+  const isEn = resolvedLanguage === "en";
+  const groupedSubs = groupSubscriptionsByCombo(visibleSubs);
 
   return (
     <div className="p-5 rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-[#1F1F23] shadow-sm hover:border-slate-300 dark:hover:border-[#2D2D33] transition-all flex flex-col relative group">
@@ -185,28 +203,145 @@ export const ClientCard: React.FC<ClientCardProps> = ({
         </div>
       </div>
 
-      {/* Subscriptions list */}
+      {/* Subscriptions list (grouped cleanly when comboGroupId exists) */}
       <div className="space-y-3 mb-2">
-        {visibleSubs.map((sub) => (
-          <ClientSubscriptionItem
-            key={sub.id}
-            sub={sub}
-            clientName={client.name}
-            clientPhone={client.phone}
-            freeProfiles={freeProfiles}
-            isPasswordVisible={!!showPasswords[sub.id]}
-            onTogglePassword={() => onTogglePassword(sub.id)}
-            copiedField={copiedField}
-            onCopy={onCopy}
-            onNotifyWhatsApp={onNotifyWhatsApp}
-            onRecordPayment={
-              onRecordPayment ? (s) => onRecordPayment(client, s) : undefined
-            }
-            onShowTicket={
-              onShowTicket ? (s) => onShowTicket(client, s) : undefined
-            }
-          />
-        ))}
+        {groupedSubs.map((entry) => {
+          if (entry.kind === "single") {
+            const sub = entry.sub;
+            return (
+              <ClientSubscriptionItem
+                key={sub.id}
+                sub={sub}
+                clientName={client.name}
+                clientPhone={client.phone}
+                freeProfiles={freeProfiles}
+                isPasswordVisible={!!showPasswords[sub.id]}
+                onTogglePassword={() => onTogglePassword(sub.id)}
+                copiedField={copiedField}
+                onCopy={onCopy}
+                onNotifyWhatsApp={onNotifyWhatsApp}
+                onRecordPayment={
+                  onRecordPayment ? (s) => onRecordPayment(client, s) : undefined
+                }
+                onShowTicket={
+                  onShowTicket ? (s) => onShowTicket(client, s) : undefined
+                }
+              />
+            );
+          }
+
+          const stats = getComboSummaryStats(entry.subs);
+          return (
+            <div
+              key={`combo-${entry.comboGroupId}`}
+              className="rounded-xl border border-indigo-500/25 dark:border-indigo-500/30 bg-slate-50/70 dark:bg-[#1A1A1E] overflow-hidden"
+            >
+              {/* Combo Header */}
+              <div className="px-3.5 py-2.5 bg-indigo-500/[0.06] dark:bg-indigo-500/[0.08] border-b border-indigo-500/15 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {entry.comboName}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-[#94949E] shrink-0">
+                      · {entry.subs.length}
+                    </span>
+                  </div>
+
+                  {stats.totalPrice > 0 && (
+                    <span className="text-xs font-cascadia font-bold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                      S/ {stats.totalPrice.toFixed(2)}
+                    </span>
+                  )}
+                </div>
+
+                {stats.hasDebt && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                    <span>
+                      {isEn
+                        ? `Combo balance due: S/ ${stats.pendingBalance.toFixed(2)}`
+                        : `Saldo del combo: S/ ${stats.pendingBalance.toFixed(2)}`}
+                    </span>
+                    {onRecordComboPayment && (
+                      <button
+                        type="button"
+                        onClick={() => onRecordComboPayment(client, entry.subs)}
+                        className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Wallet className="w-3 h-3" />
+                        <span>{isEn ? "Collect Combo" : "Cobrar combo"}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Unified Combo Quick Actions */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {onNotifyComboWhatsApp && (
+                    <button
+                      type="button"
+                      onClick={() => onNotifyComboWhatsApp(client, entry.subs)}
+                      className="flex-1 py-1 px-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <MessageSquare className="w-3 h-3" />
+                      <span>WhatsApp</span>
+                    </button>
+                  )}
+
+                  {onShowComboTicket && (
+                    <button
+                      type="button"
+                      onClick={() => onShowComboTicket(client, entry.subs)}
+                      className="py-1 px-2.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 dark:bg-[#25252E] dark:hover:bg-[#2E2E3A] text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+                      title={isEn ? "Combo Ticket" : "Ticket del combo"}
+                    >
+                      <Receipt className="w-3 h-3" />
+                      <span>Ticket</span>
+                    </button>
+                  )}
+
+                  {client.status === "active" && onRenewCombo && (
+                    <button
+                      type="button"
+                      onClick={() => onRenewCombo(client, entry.comboGroupId)}
+                      className="py-1 px-2.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
+                      title={isEn ? "Renew full combo" : "Renovar combo completo"}
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      <span>{isEn ? "Renew" : "Renovar"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Member Subscriptions separated cleanly by hairline */}
+              <div className="divide-y divide-slate-200/70 dark:divide-[#2D2D33]">
+                {entry.subs.map((sub) => (
+                  <ClientSubscriptionItem
+                    key={sub.id}
+                    sub={sub}
+                    clientName={client.name}
+                    clientPhone={client.phone}
+                    freeProfiles={freeProfiles}
+                    isPasswordVisible={!!showPasswords[sub.id]}
+                    onTogglePassword={() => onTogglePassword(sub.id)}
+                    copiedField={copiedField}
+                    onCopy={onCopy}
+                    onNotifyWhatsApp={onNotifyWhatsApp}
+                    onRecordPayment={
+                      onRecordPayment ? (s) => onRecordPayment(client, s) : undefined
+                    }
+                    onShowTicket={
+                      onShowTicket ? (s) => onShowTicket(client, s) : undefined
+                    }
+                    isComboMember
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
 
         {visibleSubs.length === 0 && (
           <div className="py-4 px-3 text-center text-xs text-slate-400 dark:text-[#94949E] rounded-xl border border-dashed border-slate-200 dark:border-[#2D2D33]">

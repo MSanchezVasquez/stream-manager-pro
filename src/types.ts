@@ -64,6 +64,23 @@ export interface ClientSubscription {
     supplierName?: string;
     notes?: string;
   };
+  comboId?: string; // Optional reference to ComboPackage template
+  comboGroupId?: string; // Shared ID grouping member subscriptions of a client's combo
+  comboName?: string; // Display name of the combo/package
+  comboTotalPrice?: number; // Unified package price agreed with the client
+  comboRegularPrice?: number; // Optional regular sum before package discount
+}
+
+export interface ComboPackage {
+  id: string;
+  name: string;
+  services: StreamingPlatform[];
+  price: number;
+  regularPrice?: number;
+  periodUnit: "days" | "months" | "years";
+  periodValue: number;
+  notes?: string;
+  createdAt?: string;
 }
 
 export interface Client {
@@ -97,6 +114,9 @@ export interface PublicClientPortalSub {
   paymentStatus?: PaymentStatus;
   amountPaid?: number;
   paymentMethod?: PaymentMethod;
+  comboGroupId?: string;
+  comboName?: string;
+  comboTotalPrice?: number;
 }
 
 export interface PublicClientPortalData {

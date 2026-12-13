@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Check,
   Receipt,
+  Layers,
 } from "lucide-react";
 import { DatePicker } from "../common/DatePicker";
 import { PlatformIcon } from "../common/PlatformIcon";
@@ -23,6 +24,10 @@ import { useDataStore } from "../../store/dataStore";
 import { useTranslation } from "../../utils/translations";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
 import { PAYMENT_METHODS, getTodayISODate } from "../../utils/financeHelpers";
+import {
+  allocateComboPrice,
+  groupSubscriptionsByCombo,
+} from "../../utils/comboHelpers";
 import {
   getPlatformConfig,
   getPlatformBadgeProps,
@@ -38,6 +43,7 @@ interface RenewClientModalProps {
   onClose: () => void;
   client: Client | null;
   targetSubscriptionId?: string;
+  targetComboGroupId?: string;
   onNotifyWhatsApp?: (
     sub: ClientSubscription,
     clientName: string,
@@ -59,6 +65,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
   onClose,
   client,
   targetSubscriptionId,
+  targetComboGroupId,
   onNotifyWhatsApp,
   onShowTicket,
 }) => {
@@ -88,7 +95,17 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
 
     // Initial selected subscription(s)
     let initialIds: string[] = [];
-    if (targetSubscriptionId && client.subscriptions.some((s) => s.id === targetSubscriptionId)) {
+    if (
+      targetComboGroupId &&
+      client.subscriptions.some((s) => s.comboGroupId === targetComboGroupId)
+    ) {
+      initialIds = client.subscriptions
+        .filter((s) => s.comboGroupId === targetComboGroupId)
+        .map((s) => s.id);
+    } else if (
+      targetSubscriptionId &&
+      client.subscriptions.some((s) => s.id === targetSubscriptionId)
+    ) {
       initialIds = [targetSubscriptionId];
     } else {
       initialIds = client.subscriptions.map((s) => s.id);
@@ -117,7 +134,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     setPaymentMethod(firstSub?.paymentMethod || "yape");
     setPartialAmountStr("");
     setRegisterInCash(true);
-  }, [isOpen, client, targetSubscriptionId]);
+  }, [isOpen, client, targetSubscriptionId, targetComboGroupId]);
 
   // Recalculate cut dates when periodUnit, periodValue, or renewalBase changes
   useEffect(() => {
@@ -181,6 +198,24 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     }));
   };
 
+  const handleComboTotalPriceChange = (comboGroupId: string, val: string) => {
+    const num = parseFloat(val);
+    const total = isNaN(num) ? 0 : Math.max(0, num);
+    const members = client.subscriptions.filter(
+      (s) => s.comboGroupId === comboGroupId && selectedSubIds.includes(s.id),
+    );
+    if (members.length === 0) return;
+    const weights = members.map((m) => Number(customPrices[m.id] ?? m.price) || 0);
+    const allocated = allocateComboPrice(total, members.length, weights);
+    setCustomPrices((prev) => {
+      const next = { ...prev };
+      members.forEach((m, idx) => {
+        next[m.id] = allocated[idx] ?? 0;
+      });
+      return next;
+    });
+  };
+
   const handleConfirmRenewal = (
     afterAction: "none" | "whatsapp" | "ticket" = "none",
   ) => {
@@ -191,7 +226,7 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
     let remainingPartialPool = Math.max(0, parseFloat(partialAmountStr) || 0);
     const txToCreate: Array<{ sub: ClientSubscription; collected: number }> = [];
 
-    const updatedSubscriptions: ClientSubscription[] = client.subscriptions.map((s) => {
+    const updatedSubscriptionsRaw: ClientSubscription[] = client.subscriptions.map((s) => {
       if (!selectedSubIds.includes(s.id)) return s;
 
       const newCut = customCutDates[s.id] || addPeriodToDateString(
@@ -244,6 +279,18 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
       return updatedSub;
     });
 
+    // Sync comboTotalPrice metadata if a combo was updated
+    const updatedSubscriptions = updatedSubscriptionsRaw.map((s) => {
+      if (!s.comboGroupId) return s;
+      const groupSum = Number(
+        updatedSubscriptionsRaw
+          .filter((m) => m.comboGroupId === s.comboGroupId)
+          .reduce((acc, m) => acc + (Number(m.price) || 0), 0)
+          .toFixed(2),
+      );
+      return { ...s, comboTotalPrice: groupSum };
+    });
+
     const updatedClient: Client = {
       ...client,
       status: "active",
@@ -267,7 +314,46 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
       saveClient(updatedClient)
         .then((saved) => {
           if (!saved || txToCreate.length === 0) return;
-          txToCreate.forEach(({ sub, collected }) => {
+
+          // Agrupar transacciones de items pertenecientes a un mismo combo para mantener Caja limpia
+          const comboTxMap = new Map<string, { label: string; amount: number; firstSub: ClientSubscription }>();
+          const standaloneTxs: Array<{ sub: ClientSubscription; collected: number }> = [];
+
+          for (const item of txToCreate) {
+            if (item.sub.comboGroupId) {
+              const existing = comboTxMap.get(item.sub.comboGroupId);
+              if (existing) {
+                existing.amount = Number((existing.amount + item.collected).toFixed(2));
+              } else {
+                comboTxMap.set(item.sub.comboGroupId, {
+                  label: item.sub.comboName || "Combo",
+                  amount: item.collected,
+                  firstSub: item.sub,
+                });
+              }
+            } else {
+              standaloneTxs.push(item);
+            }
+          }
+
+          comboTxMap.forEach(({ label, amount, firstSub }) => {
+            saveTransaction({
+              id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              type: "income",
+              category: "client_renewal",
+              amount,
+              date: todayISO,
+              createdAt: new Date().toISOString(),
+              paymentMethod,
+              description: `${label} — ${client.name}`,
+              clientId: client.id,
+              clientName: client.name,
+              subscriptionId: firstSub.id,
+              serviceName: firstSub.serviceName,
+            }).catch((err) => console.error("Error guardando movimiento de combo:", err));
+          });
+
+          standaloneTxs.forEach(({ sub, collected }) => {
             saveTransaction({
               id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               type: "income",
@@ -579,6 +665,61 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
                 {t("renewModal.summary")}
               </label>
 
+              {/* Unified Combo Total Price Override (when selected items form a combo) */}
+              {groupSubscriptionsByCombo(
+                client.subscriptions.filter((sub) =>
+                  selectedSubIds.includes(sub.id),
+                ),
+              )
+                .filter((g) => g.kind === "combo" && g.subs.length >= 2)
+                .map((group) => {
+                  if (group.kind !== "combo") return null;
+                  const currentGroupTotal = Number(
+                    group.subs
+                      .reduce(
+                        (acc, m) =>
+                          acc + (Number(customPrices[m.id] ?? m.price) || 0),
+                        0,
+                      )
+                      .toFixed(2),
+                  );
+                  return (
+                    <div
+                      key={`renew-combo-price-${group.comboGroupId}`}
+                      className="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5 dark:bg-indigo-500/10 flex items-center justify-between gap-2 flex-wrap"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Layers className="w-4 h-4 text-indigo-500 shrink-0" />
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {group.comboName} ({group.subs.length})
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-slate-600 dark:text-slate-300 font-medium">
+                          {resolvedLanguage === "en"
+                            ? "Combo total (S/):"
+                            : "Precio del combo (S/):"}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={currentGroupTotal || ""}
+                          onChange={(e) =>
+                            handleComboTotalPriceChange(
+                              group.comboGroupId,
+                              e.target.value,
+                            )
+                          }
+                          onFocus={(e) => e.target.select()}
+                          className="w-24 px-2.5 py-1 rounded-lg border border-indigo-500/30 bg-white dark:bg-[#141418] text-right font-cascadia font-bold text-xs text-emerald-600 dark:text-emerald-400 outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
               {client.subscriptions
                 .filter((sub) => selectedSubIds.includes(sub.id))
                 .map((sub) => {
@@ -604,6 +745,11 @@ export const RenewClientModal: React.FC<RenewClientModalProps> = ({
                           <span className="font-bold text-xs text-slate-900 dark:text-white">
                             {getPlatformDisplayName(sub.serviceName)}
                           </span>
+                          {sub.comboName && (
+                            <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                              · {sub.comboName}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 text-xs">

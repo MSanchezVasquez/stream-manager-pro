@@ -418,7 +418,22 @@ export const useMessageTemplateStore = create<MessageTemplateState>()(
         // Formato para lista de suscripciones múltiples
         let servicesList = "";
         if (data.renewedSubs && data.renewedSubs.length > 0) {
-          servicesList = data.renewedSubs
+          const comboGroupIds = new Set(
+            data.renewedSubs.map((s) => s.comboGroupId).filter(Boolean),
+          );
+          const isSingleCombo =
+            comboGroupIds.size === 1 &&
+            data.renewedSubs.every((s) => Boolean(s.comboGroupId));
+          const comboHeaderName = isSingleCombo
+            ? data.renewedSubs.find((s) => s.comboName?.trim())?.comboName?.trim()
+            : undefined;
+          const comboTotalSum = Number(
+            data.renewedSubs
+              .reduce((acc, s) => acc + (Number(s.price) || 0), 0)
+              .toFixed(2),
+          );
+
+          const itemsText = data.renewedSubs
             .map((sub) => {
               const platform =
                 getPlatformDisplayName(sub.serviceName) || sub.serviceName;
@@ -427,12 +442,21 @@ export const useMessageTemplateStore = create<MessageTemplateState>()(
               if (sub.password) item += `\n🔑 *Contraseña:* ${sub.password}`;
               if (sub.profileName) item += `\n👤 *Perfil:* ${sub.profileName}`;
               if (sub.pin) item += `\n🔒 *PIN:* ${sub.pin}`;
-              if (typeof sub.price === "number" && sub.price > 0) {
+              if (!isSingleCombo && typeof sub.price === "number" && sub.price > 0) {
                 item += `\n💰 *Monto:* S/ ${sub.price.toFixed(2)}`;
               }
               return item;
             })
             .join("\n\n");
+
+          if (isSingleCombo) {
+            const headerLine = `📦 *${comboHeaderName || "Combo"}* (${data.renewedSubs.length} servicios)${
+              comboTotalSum > 0 ? ` — *Total: S/ ${comboTotalSum.toFixed(2)}*` : ""
+            }`;
+            servicesList = `${headerLine}\n\n${itemsText}`;
+          } else {
+            servicesList = itemsText;
+          }
         } else if (data.serviceName) {
           // Fallback en caso de usar {lista_servicios} con datos de una sola suscripción
           const platform =
