@@ -52,6 +52,7 @@ import {
   getPlatformDisplayName,
 } from "../../utils/platformHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
+import { CardInfoTooltip } from "../common/CardInfoTooltip";
 import { RecordPaymentModal } from "./RecordPaymentModal";
 import { WhatsAppModal } from "../WhatsAppModal";
 import { useBodyScrollLock } from "../../utils/useBodyScrollLock";
@@ -603,9 +604,19 @@ export const FinanceView: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94949E]">
               {isEn ? "Real Income" : "Ingresos Reales"}
             </span>
-            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
+            <CardInfoTooltip
+              title={isEn ? "Real Income" : "Ingresos Reales"}
+              description={
+                isEn
+                  ? "Money actually collected and recorded in your cash ledger during this period (new sales, renewals, debt payments, and manual income)."
+                  : "Dinero efectivamente cobrado e ingresado a tu caja en este periodo (ventas nuevas, renovaciones, cobros de deuda e ingresos manuales)."
+              }
+              accentColorClass="bg-emerald-500"
+            >
+              <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 transition-transform duration-150 hover:scale-110 hover:ring-2 hover:ring-emerald-500/25">
+                <ArrowUpRight className="w-4 h-4" />
+              </div>
+            </CardInfoTooltip>
           </div>
           <p className="text-xl sm:text-2xl font-black font-cascadia text-emerald-600 dark:text-emerald-400">
             S/ {periodSummary.income.toFixed(2)}
@@ -628,9 +639,19 @@ export const FinanceView: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94949E]">
               {isEn ? "Expenses" : "Egresos Reales"}
             </span>
-            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <ArrowDownRight className="w-4 h-4" />
-            </div>
+            <CardInfoTooltip
+              title={isEn ? "Real Expenses" : "Egresos Reales"}
+              description={
+                isEn
+                  ? "Cash outflows recorded in this period, including supplier payments, master account purchases, and manual operating expenses."
+                  : "Salidas reales de dinero registradas en este periodo, como pagos a proveedores, compra de cuentas maestras y gastos operativos."
+              }
+              accentColorClass="bg-amber-500"
+            >
+              <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 transition-transform duration-150 hover:scale-110 hover:ring-2 hover:ring-amber-500/25">
+                <ArrowDownRight className="w-4 h-4" />
+              </div>
+            </CardInfoTooltip>
           </div>
           <p className="text-xl sm:text-2xl font-black font-cascadia text-slate-900 dark:text-white">
             S/ {periodSummary.expense.toFixed(2)}
@@ -653,15 +674,25 @@ export const FinanceView: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94949E]">
               {isEn ? "Net Cash" : "Caja Neta Real"}
             </span>
-            <div
-              className={`p-1.5 rounded-lg ${
-                periodSummary.net >= 0
-                  ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
-                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-              }`}
+            <CardInfoTooltip
+              title={isEn ? "Net Cash" : "Caja Neta Real"}
+              description={
+                isEn
+                  ? "Net cashflow result for the period (Real Income minus Expenses). Shows the actual liquidity left in your cash box."
+                  : "Balance real del periodo: Ingresos Reales menos Egresos Reales. Refleja la ganancia líquida neta que quedó en caja."
+              }
+              accentColorClass={periodSummary.net >= 0 ? "bg-indigo-500" : "bg-rose-500"}
             >
-              <TrendingUp className="w-4 h-4" />
-            </div>
+              <div
+                className={`p-1.5 rounded-lg transition-transform duration-150 hover:scale-110 hover:ring-2 ${
+                  periodSummary.net >= 0
+                    ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:ring-indigo-500/25"
+                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:ring-rose-500/25"
+                }`}
+              >
+                <TrendingUp className="w-4 h-4" />
+              </div>
+            </CardInfoTooltip>
           </div>
           <p
             className={`text-xl sm:text-2xl font-black font-cascadia ${
@@ -692,9 +723,19 @@ export const FinanceView: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94949E]">
               {isEn ? "Receivables" : "Por Cobrar"}
             </span>
-            <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400">
-              <AlertCircle className="w-4 h-4" />
-            </div>
+            <CardInfoTooltip
+              title={isEn ? "Receivables" : "Por Cobrar"}
+              description={
+                isEn
+                  ? "Total unpaid balance across all active client subscriptions with partial or pending payments. Click this card to review debtors."
+                  : "Saldo total pendiente de cobro entre tus clientes activos con pagos parciales o fiados. Haz clic en la tarjeta para ver la lista."
+              }
+              accentColorClass="bg-rose-500"
+            >
+              <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 transition-transform duration-150 hover:scale-110 hover:ring-2 hover:ring-rose-500/25">
+                <AlertCircle className="w-4 h-4" />
+              </div>
+            </CardInfoTooltip>
           </div>
           <p className="text-xl sm:text-2xl font-black font-cascadia text-rose-600 dark:text-rose-400">
             S/ {receivables.totalDebt.toFixed(2)}

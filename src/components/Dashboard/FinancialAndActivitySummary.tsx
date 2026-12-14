@@ -22,6 +22,7 @@ import {
   getPlatformConfig,
 } from "../../utils/platformHelpers";
 import { PlatformIcon } from "../common/PlatformIcon";
+import { CardInfoTooltip } from "../common/CardInfoTooltip";
 import { useTranslation } from "../../utils/translations";
 import {
   getCurrentMonthKey,
@@ -197,9 +198,19 @@ export const FinancialAndActivitySummary: React.FC<
           {/* Header */}
           <div className="flex items-start justify-between gap-2.5 mb-4 pb-3 border-b border-slate-100 dark:border-[#1F1F25]">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
-                <TrendingUp className="w-5 h-5" />
-              </div>
+              <CardInfoTooltip
+                title={isEn ? "Financial Performance" : "Balance y Rentabilidad"}
+                description={
+                  isEn
+                    ? "Projected monthly gross revenue minus supplier account costs, showing your estimated profit margin and current month cash summary."
+                    : "Proyección mensual de ingresos brutos menos costos de proveedores, junto con el margen operativo y resumen de caja real del mes."
+                }
+                accentColorClass="bg-emerald-500"
+              >
+                <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 transition-transform duration-150 hover:scale-110">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+              </CardInfoTooltip>
               <div className="min-w-0 flex-1">
                 <h3
                   className="font-bold text-sm text-slate-900 dark:text-white leading-snug break-words"
@@ -422,9 +433,19 @@ export const FinancialAndActivitySummary: React.FC<
           {/* Header */}
           <div className="flex items-start justify-between gap-2.5 mb-4 pb-3 border-b border-slate-100 dark:border-[#1F1F25]">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5">
-                <BarChart3 className="w-5 h-5" />
-              </div>
+              <CardInfoTooltip
+                title={isEn ? "Platform Demand & Sales" : "Top Plataformas"}
+                description={
+                  isEn
+                    ? "Ranking of your best-selling streaming services across active clients, sorted by normalized monthly revenue and client share."
+                    : "Ranking de los servicios más contratados entre clientes activos, ordenado por facturación mensual proyectada y participación."
+                }
+                accentColorClass="bg-indigo-500"
+              >
+                <div className="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5 transition-transform duration-150 hover:scale-110">
+                  <BarChart3 className="w-5 h-5" />
+                </div>
+              </CardInfoTooltip>
               <div className="min-w-0 flex-1">
                 <h3
                   className="font-bold text-sm text-slate-900 dark:text-white leading-snug break-words"
@@ -594,9 +615,19 @@ export const FinancialAndActivitySummary: React.FC<
           {/* Header */}
           <div className="flex items-start justify-between gap-2.5 mb-4 pb-3 border-b border-slate-100 dark:border-[#1F1F25]">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <div className="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5">
-                <Activity className="w-5 h-5" />
-              </div>
+              <CardInfoTooltip
+                title={isEn ? "Business Health & Cashflow" : "Salud del Negocio y Flujo"}
+                description={
+                  isEn
+                    ? "Active client retention rate, average revenue per client (ARPU), and expected client collections vs. supplier payments in the next 7 days."
+                    : "Tasa de retención de clientes, ingreso promedio por cliente y proyección de cobros vs. pagos a proveedores para los próximos 7 días."
+                }
+                accentColorClass="bg-sky-500"
+              >
+                <div className="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5 transition-transform duration-150 hover:scale-110">
+                  <Activity className="w-5 h-5" />
+                </div>
+              </CardInfoTooltip>
               <div className="min-w-0 flex-1">
                 <h3
                   className="font-bold text-sm text-slate-900 dark:text-white leading-snug break-words"

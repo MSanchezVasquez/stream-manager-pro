@@ -3,12 +3,14 @@ import { Users, Tv, AlertTriangle, Truck, Sparkles } from 'lucide-react';
 import { useDataStore } from '../../store/dataStore';
 import { getDaysRemaining } from '../../utils/platformHelpers';
 import { useTranslation } from '../../utils/translations';
+import { CardInfoTooltip } from '../common/CardInfoTooltip';
 import gsap from 'gsap';
 
 export const OverviewCards: React.FC<{
   onNavigateTab: (tab: string) => void;
 }> = ({ onNavigateTab }) => {
-  const { t } = useTranslation();
+  const { t, resolvedLanguage } = useTranslation();
+  const isEn = resolvedLanguage === 'en';
   const { clients, suppliers, freeProfiles } = useDataStore();
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -57,6 +59,10 @@ export const OverviewCards: React.FC<{
   const cards = [
     {
       title: t('dash.activeClientsTitle'),
+      description: isEn
+        ? 'Total active clients currently registered with at least one running subscription.'
+        : 'Total de clientes activos que mantienen suscripciones vigentes en este momento.',
+      accentDot: 'bg-blue-500',
       value: totalActiveClients,
       icon: Users,
       color: 'from-blue-500/20 to-indigo-500/5 text-blue-500',
@@ -66,6 +72,10 @@ export const OverviewCards: React.FC<{
     },
     {
       title: t('dash.activeSubsTitle'),
+      description: isEn
+        ? 'Combined count of active streaming services or profiles assigned across all active clients.'
+        : 'Cantidad total de servicios o pantallas contratadas y activas entre todos tus clientes.',
+      accentDot: 'bg-indigo-500',
       value: totalActiveSubs,
       icon: Tv,
       color: 'from-indigo-500/20 to-purple-500/5 text-indigo-500',
@@ -75,6 +85,10 @@ export const OverviewCards: React.FC<{
     },
     {
       title: t('dash.upcomingExpirationsTitle'),
+      description: isEn
+        ? 'Client subscriptions and supplier master accounts expiring within 5 days or already overdue.'
+        : 'Suscripciones de clientes y cuentas de proveedores que vencen en 5 días o menos, o ya vencidas.',
+      accentDot: 'bg-slate-600 dark:bg-slate-300',
       value: upcomingExpirations,
       icon: AlertTriangle,
       color: 'from-slate-500/15 to-slate-500/5 text-slate-800 dark:text-slate-200',
@@ -84,6 +98,10 @@ export const OverviewCards: React.FC<{
     },
     {
       title: t('dash.registeredSuppliersTitle'),
+      description: isEn
+        ? 'Registered streaming suppliers where you manage master accounts, slots, and purchase costs.'
+        : 'Proveedores registrados en tu directorio para controlar cuentas maestras, cupos y costos.',
+      accentDot: 'bg-[#c9c918]',
       value: totalSuppliers,
       icon: Truck,
       color: 'from-[#c9c918]/25 to-[#c9c918]/5 text-[#c9c918]',
@@ -93,6 +111,10 @@ export const OverviewCards: React.FC<{
     },
     {
       title: t('dash.freeProfilesTitle'),
+      description: isEn
+        ? 'Available profile slots in stock ready to be assigned quickly to new or existing clients.'
+        : 'Total de cupos o perfiles disponibles en inventario listos para asignar a clientes.',
+      accentDot: 'bg-sky-500',
       value: totalFreeProfiles,
       icon: Sparkles,
       color: 'from-sky-500/20 to-cyan-500/5 text-sky-500',
@@ -122,11 +144,17 @@ export const OverviewCards: React.FC<{
               <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-[#94949E] uppercase tracking-wider font-space line-clamp-2 leading-tight min-w-0 flex-1">
                 {card.title}
               </span>
-              <div
-                className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl shrink-0 ${card.iconBg}`}
+              <CardInfoTooltip
+                title={card.title}
+                description={card.description}
+                accentColorClass={card.accentDot}
               >
-                <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </div>
+                <div
+                  className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl shrink-0 transition-transform duration-150 hover:scale-110 ${card.iconBg}`}
+                >
+                  <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </div>
+              </CardInfoTooltip>
             </div>
             <div
               className="font-bold text-slate-900 dark:text-[#E4E4E7] font-cascadia truncate text-xl sm:text-2xl mt-auto"
